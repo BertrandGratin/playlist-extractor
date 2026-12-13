@@ -49,23 +49,17 @@ jobs:
           SEP=":"; [ "$RUNNER_OS" = "Windows" ] && SEP=";"
           pyinstaller --onefile --name Playlist-Extractor \
             --add-data "index.html${SEP}." --collect-submodules yt_dlp --collect-all miniaudio --collect-all av --hidden-import _cffi_backend app.py
-      # Two zips per platform: the English-named one to download, and a copy under the old French
-      # name so that apps installed before v1.3.0 (which look for that name) can still auto-update.
       - name: Zip (Windows)
         if: runner.os == 'Windows'
         shell: bash
         run: |
           cd dist
           7z a ../Playlist-Extractor-${{ matrix.platform }}.zip Playlist-Extractor.exe
-          cp Playlist-Extractor.exe Extracteur-Playlist.exe
-          7z a ../Extracteur-Playlist-${{ matrix.platform }}.zip Extracteur-Playlist.exe
       - name: Zip (Mac)
         if: runner.os == 'macOS'
         run: |
           cd dist
           ditto -c -k --keepParent Playlist-Extractor ../Playlist-Extractor-${{ matrix.platform }}.zip
-          cp Playlist-Extractor Extracteur-Playlist
-          ditto -c -k --keepParent Extracteur-Playlist ../Extracteur-Playlist-${{ matrix.platform }}.zip
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.platform }}
@@ -98,5 +92,3 @@ jobs:
             **First launch**: the app isn't signed, so
             - Windows shows "Windows protected your PC": click *More info*, then *Run anyway*.
             - macOS refuses to open it: go to *System Settings > Privacy & Security*, scroll down, click *Open Anyway*, then launch it again.
-
-            _The `Extracteur-Playlist-*.zip` files are only used by older versions to update themselves; you can ignore them._
