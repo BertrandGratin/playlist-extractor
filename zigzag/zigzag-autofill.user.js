@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         zig-zag.fm : remplissage depuis Playlist Extractor
-// @version      0.8.0
+// @version      0.9.0
 // @description  Remplit le formulaire "Add a release" depuis un lien de playlist YouTube, recherché par Playlist Extractor (lancé au besoin sous Windows). Ne publie rien.
 // @match        https://zig-zag.fm/*
 // @match        https://www.zig-zag.fm/*
@@ -212,10 +212,17 @@
   function panel() {
     const box = document.createElement('div');
     box.id = 'zz-panel';
-    box.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:99999;width:300px;padding:12px;background:#222;color:#eee;border:1px solid #a60;font:13px sans-serif';
-    box.innerHTML = '<textarea id="zz-data" placeholder="Lien de la playlist YouTube (ou Copy for zig-zag)" rows="3" style="width:100%;box-sizing:border-box"></textarea>' +
-      '<button id="zz-go">Remplir</button><div id="zz-log" style="white-space:pre-wrap;max-height:200px;overflow:auto"></div>';
+    box.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:99999;width:300px;padding:8px 12px 12px;background:#222;color:#eee;border:1px solid #a60;font:13px sans-serif';
+    box.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center"><b>Playlist Extractor</b>' +
+      '<button id="zz-min" title="Réduire / agrandir" style="background:none;border:0;color:#eee;cursor:pointer;font-size:16px">–</button></div>' +
+      '<div id="zz-body"><textarea id="zz-data" placeholder="Lien de la playlist YouTube (ou Copy for zig-zag)" rows="3" style="width:100%;box-sizing:border-box"></textarea>' +
+      '<button id="zz-go">Remplir</button><div id="zz-log" style="white-space:pre-wrap;max-height:160px;overflow:auto"></div></div>';
     document.body.append(box);
+    // Réductible, pour ne pas cacher les boutons du site ; l'état est gardé d'une page à l'autre.
+    const body = box.querySelector('#zz-body'), min = box.querySelector('#zz-min');
+    const setMin = m => { body.style.display = m ? 'none' : ''; min.textContent = m ? '+' : '–'; localStorage.zzMin = m ? '1' : ''; };
+    setMin(localStorage.zzMin === '1');
+    min.onclick = () => setMin(body.style.display !== 'none');
     // Le site est une seule page : on montre l'encart seulement quand le formulaire "Add a release" est ouvert.
     const sync = () => { box.style.display = document.querySelector('[data-testid="contribute-track-form"]') ? '' : 'none'; };
     sync();
