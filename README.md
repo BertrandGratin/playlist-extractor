@@ -51,7 +51,9 @@ Private or deleted videos are skipped. The playlist must be public or unlisted.
 2. Here, extract the playlist, wait for "All info loaded", then click **Copy for zig-zag** on the album card.
 3. On zig-zag.fm, open "Add a release", paste into the small panel (bottom right) and click **Remplir**.
 
-Keep this app running (the cover is downloaded from it). The script only fills the form: check it, then publish yourself.
+Keep this app running (the cover is downloaded from it). The script fills title, year, country, format, genres (those that exist on the site), the tracks and the cover; it types the artist and label names so you pick the right entry; you still frame the cover, confirm duplicate warnings and add the support link. It never submits: check it, then publish yourself.
+
+`node zigzag/test.js` runs it on `zigzag/mock-form.html`, a mock built from the real form's code.
 
 ## Where the info comes from
 

@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         zig-zag.fm : remplissage depuis Playlist Extractor
-// @version      0.3.0
+// @version      0.4.0
 // @description  Remplit le formulaire "Add a release" depuis Playlist Extractor. Ne publie rien.
 // @match        https://zig-zag.fm/*
 // @match        https://www.zig-zag.fm/*
@@ -23,74 +23,102 @@
   }
 
   // ---------- Remplissage de la page ----------
+  // Repères pris dans le code du vrai formulaire (www.zig-zag.fm, décembre 2026) :
+  // champs de recherche avec aria-label "Search countries" / "Search formats" / "Search genres",
+  // suggestions = boutons voisins du champ, pistes en onglets (track-row-N, bouton add-track),
+  // pochette = input file qui ouvre une fenêtre de cadrage.
   const sleep = ms => new Promise(f => setTimeout(f, ms));
   const visible = el => el.getClientRects().length > 0;
   const own = el => !el.closest('#zz-panel');
+  const form = () => document.querySelector('[data-testid="contribute-track-form"]') || document;
 
-  // Passe par le setter natif pour que React/Vue voient la saisie.
+  // Passe par le setter natif pour que React voie la saisie.
   function setValue(input, value) {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value);
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, String(value));
     input.dispatchEvent(new Event('input', { bubbles: true }));
     input.dispatchEvent(new Event('change', { bubbles: true }));
   }
 
-  const byPlaceholder = text => [...document.querySelectorAll('input')]
-    .find(i => own(i) && visible(i) && i.placeholder.startsWith(text));
+  async function waitFor(get, ms = 8000) {
+    for (let t = 0; t < ms; t += 100) { const v = get(); if (v) return v; await sleep(100); }
+    return null;
+  }
 
-  const findClickable = test => [...document.querySelectorAll('button, [role="option"], [role="button"], li')]
-    .find(el => own(el) && visible(el) && test(el.textContent.trim()));
+  const inputs = (root = form()) => [...root.querySelectorAll('input')].filter(i => own(i) && visible(i));
+  const byPlaceholder = (text, root) => inputs(root).find(i => i.placeholder.startsWith(text));
+  // Champ de recherche, une fois le vocabulaire chargé (il est désactivé pendant "Loading formats…").
+  const searchInput = label => waitFor(() => inputs().find(i => i.getAttribute('aria-label') === label && !i.disabled));
 
-  // Tape dans un champ de recherche puis clique la suggestion au libellé exact.
-  async function pick(placeholder, wanted) {
-    const input = byPlaceholder(placeholder);
-    if (!input || !wanted) return false;
+  // Libellé d'une suggestion sans l'étiquette de source des genres ("map", "community").
+  const optionText = el => [...el.childNodes]
+    .filter(n => !(n.nodeType === 1 && n.matches('[data-testid="genre-source-tag"]')))
+    .map(n => n.textContent).join('').trim();
+
+  // Tape dans un champ de recherche puis clique la suggestion au libellé exact, parmi les boutons du champ.
+  async function pick(label, wanted) {
+    if (!wanted) return false;
+    const input = await searchInput(label);
+    if (!input) return false;
     input.focus();
     setValue(input, wanted);
-    for (let i = 0; i < 20; i++) {
-      await sleep(100);
-      const option = findClickable(t => norm(t) === norm(wanted));
-      if (option) { option.click(); await sleep(100); return true; }
-    }
+    const option = await waitFor(() => [...input.parentElement.querySelectorAll('button')]
+      .find(b => visible(b) && !b.disabled && norm(optionText(b)) === norm(wanted)), 5000);
+    if (option) { option.click(); await sleep(150); return true; }
     setValue(input, '');
     return false;
   }
 
   async function fill(data, coverBlob) {
-    const missing = [];
-    const text = (ph, value, label) => {
-      const input = byPlaceholder(ph);
+    const missing = [], check = [];
+    const text = (ph, value, label, root) => {
+      const input = byPlaceholder(ph, root);
       if (input && value) setValue(input, value); else missing.push(label);
     };
+    if (!data.year) missing.push('année');
     text('Release title', data.title, 'titre');
-    text('Missing year', data.year, 'année');
+    if (data.year) text('Missing year', data.year, 'année');
     if (!await pick('Search countries', data.country)) missing.push(`pays (${data.country || 'inconnu'})`);
     if (!await pick('Search formats', data.format)) missing.push(`format (${data.format || 'inconnu'})`);
 
-    const fileInput = [...document.querySelectorAll('input[type="file"]')].find(own);
+    let genres = 0;
+    for (const g of data.genres) if (await pick('Search genres', g)) genres++;
+    if (!genres) missing.push(`genres (${data.genres.join(', ') || 'aucun connu'})`);
+    else if (genres < data.genres.length) check.push('genres : seuls ceux qui existent sur le site ont été ajoutés');
+
+    // Artiste et label : on tape le nom, à vous de choisir la fiche existante ou "add as a new".
+    for (const [kind, name] of [['artist', data.artist], ['label', data.label]]) {
+      const input = byPlaceholder(`Search existing ${kind}s`);
+      const fr = kind === 'artist' ? 'artiste' : 'label';
+      if (input && name) { setValue(input, name); check.push(`${fr} : choisissez "${name}" dans la liste`); }
+      else missing.push(name ? fr : `${fr} (inconnu)`);
+    }
+
+    for (let n = 0; n < data.tracks.length; n++) {
+      if (n > 0) {
+        const add = form().querySelector('[data-testid="add-track"]');
+        if (!add) { missing.push(`pistes ${n + 1} à ${data.tracks.length} (bouton d'ajout introuvable)`); break; }
+        add.click();
+      }
+      const row = await waitFor(() => form().querySelector(`[data-testid="track-row-${n}"]`), 3000);
+      if (!row) { missing.push(`pistes ${n + 1} à ${data.tracks.length}`); break; }
+      const track = data.tracks[n];
+      text('Track title', track.title, `titre piste ${n + 1}`, row);
+      text('https://www.youtube.com', track.video, `vidéo piste ${n + 1} (${track.title})`, row);
+    }
+    if (data.tracks.length) check.push('pistes : confirmez les doublons si le site en signale');
+    missing.push('lien de soutien (Bandcamp, site, Discogs…)');
+
+    // En dernier : la pochette ouvre une fenêtre de cadrage à valider.
+    const fileInput = [...form().querySelectorAll('input[type="file"]')].find(own);
     if (fileInput && coverBlob) {
       const dt = new DataTransfer();
       const type = coverBlob.type || 'image/jpeg';
       dt.items.add(new File([coverBlob], `cover.${type.split('/')[1]}`, { type }));
       fileInput.files = dt.files;
       fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+      check.push('pochette : validez le cadrage');
     } else missing.push('pochette');
-
-    let genres = 0;
-    for (const g of data.genres) if (await pick('Search genres', g)) genres++;
-    if (!genres) missing.push(`genres (${data.genres.join(', ')})`);
-
-    for (let n = 0; n < data.tracks.length; n++) {
-      if (n > 0) {
-        const add = findClickable(t => /^\+?\s*add( a| another)? track/i.test(t));
-        if (!add) { missing.push(`pistes ${n + 1} à ${data.tracks.length} (bouton d'ajout introuvable)`); break; }
-        add.click();
-        await sleep(200);
-      }
-      const track = data.tracks[n];
-      text('Track title', track.title, `titre piste ${n + 1}`);
-      text('https://www.youtube.com', track.video, `vidéo piste ${n + 1} (${track.title})`);
-    }
-    return missing;
+    return { missing, check };
   }
 
   // ---------- Pochette et panneau ----------
@@ -107,8 +135,9 @@
     if (!data) return log('Collez les données copiées avec "Copy for zig-zag".');
     if (!byPlaceholder('Release title')) return log('Ouvrez d\'abord le formulaire "Add a release".');
     log('Remplissage…');
-    const missing = await fill(data, await getCover(data.cover));
-    log(missing.length ? `À compléter à la main :\n- ${missing.join('\n- ')}` : 'Tout est rempli. Vérifiez avant de publier.');
+    const { missing, check } = await fill(data, await getCover(data.cover));
+    log([check.length && `À vérifier :\n- ${check.join('\n- ')}`, missing.length && `À compléter à la main :\n- ${missing.join('\n- ')}`,
+      'Rien n\'est publié. Relisez avant d\'envoyer.'].filter(Boolean).join('\n\n'));
   }
 
   function panel() {

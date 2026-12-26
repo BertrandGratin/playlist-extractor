@@ -874,6 +874,8 @@ function zigzagData(key) {
     year: alb.firstYear || (alb.date || "").slice(0, 4),
     country: /^[A-Z]{2}$/.test(cc) && regionNames ? regionNames.of(cc) : cc,
     format: alb.formats?.[0]?.name || "",
+    artist: alb.artist || "",
+    label: alb.label || "",
     cover: alb.cover ? location.origin + dl(alb.cover, `${alb.artist} - ${alb.title}`) : "",
     genres: [...new Set([...alb.genres, ...videos.flatMap(v => v.meta?.genres || [])].map(g => g.name))],
     tracks: videos.map(v => ({ title: v.name || v.title, video: v.url })),

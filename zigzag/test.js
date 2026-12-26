@@ -1,4 +1,5 @@
-// End to end on fake data: app page (mocked API) -> "Copy for zig-zag" -> userscript on a MOCK of the form.
+// End to end on fake data: app page (mocked API) -> "Copy for zig-zag" -> userscript on mock-form.html,
+// a mock that mirrors the real form's DOM (see the comment at its top).
 // Run: node zigzag/test.js  (needs Playwright)
 const { chromium } = require('playwright');
 const assert = require('assert');
@@ -36,28 +37,23 @@ const fs = require('fs');
   assert.ok(data.cover.startsWith('http://127.0.0.1:8765/api/image?url='));
 
   const form = await b.newPage();
-  await form.setContent(`
-  <input placeholder="Release title"><input type="number" placeholder="Missing year">
-  <input placeholder="Search countries"><button>France</button>
-  <input placeholder="Search formats"><button>Vinyl</button>
-  <input type="file">
-  <input placeholder="Search genres"><button>House</button>
-  <div id="t"><input placeholder="Track title"><input placeholder="https://www.youtube.com/watch?v=…"></div>
-  <button id="add">Add track</button>
-  <script>window.done=[];document.getElementById('add').onclick=()=>{const t=document.getElementById('t');
-    done.push([...t.children].map(i=>i.value));[...t.children].forEach(i=>i.value='')}</script>`);
+  await form.goto('file://' + path.join(__dirname, 'mock-form.html'));
   await form.evaluate(() => { window.GM_xmlhttpRequest = o => o.onload({ status: 200, response: new Blob(['x'], { type: 'image/png' }) }); });
   await form.addScriptTag({ path: path.join(__dirname, 'zigzag-autofill.user.js') });
   await form.fill('#zz-data', copied);
   await form.click('#zz-go');
   await form.waitForFunction(() => !document.getElementById('zz-go').disabled);
-  const r = await form.evaluate(() => ({ values: [...document.querySelectorAll('input:not([type=file])')].map(i => i.value),
-    file: document.querySelector('input[type=file]').files[0]?.name, done: window.done, log: document.getElementById('zz-log').textContent }));
-  console.log(r);
-  assert.deepStrictEqual(r.values.slice(0, 2), ['Disque', '1999']);
-  assert.strictEqual(r.file, 'cover.png');
-  assert.deepStrictEqual([...r.done, r.values.slice(-2)], videos.map(v => [v.name, v.url]));
-  assert.match(r.log, /Tout est rempli/);
+  const r = await form.evaluate(() => ({ title: document.querySelector('[placeholder="Release title"]').value,
+    year: document.querySelector('[placeholder="Missing year"]').value, artist: document.querySelector('[placeholder^="Search existing artists"]').value,
+    state: window.state, log: document.getElementById('zz-log').textContent }));
+  console.log(JSON.stringify(r, null, 1));
+  assert.deepStrictEqual([r.title, r.year, r.artist], ['Disque', '1999', 'A']);
+  assert.deepStrictEqual([r.state.country, r.state.format, r.state.genre], [['France'], ['Vinyl'], ['House']]);
+  assert.strictEqual(r.state.cover, 'cover.png');
+  assert.deepStrictEqual(r.state.tracks.map(t => [t.name, t.video]), videos.map(v => [v.name, v.url]));
+  assert.match(r.log, /validez le cadrage/);
+  assert.match(r.log, /label \(inconnu\)/);
+  assert.doesNotMatch(r.log, /titre|année|pays|format|genres \(|pochette$/m);
   console.log('OK');
   await b.close();
 })().catch(e => { console.error(e); process.exit(1); });
