@@ -6,7 +6,7 @@ import threading
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urlparse, parse_qs
 
 import requests
 from flask import Flask, Response, jsonify, request, send_file
@@ -123,7 +123,25 @@ def playlist():
 
 @app.get("/api/version")
 def version():
-    return jsonify(version=VERSION)
+    return jsonify(app="playlist-extractor", version=VERSION)
+
+
+# Albums the page extracted for the zig-zag.fm userscript, collected by it (id chosen by the userscript).
+ZIGZAG = {}
+
+
+@app.route("/api/zz/<zz_id>", methods=["GET", "POST"])
+def zigzag(zz_id):
+    if not re.fullmatch(r"[\w-]{6,64}", zz_id):
+        return jsonify(error="bad id"), 400
+    if request.method == "POST":
+        if len(ZIGZAG) > 50:
+            ZIGZAG.clear()
+        ZIGZAG[zz_id] = request.get_json(silent=True) or {}
+        return jsonify(ok=True)
+    if zz_id not in ZIGZAG:
+        return jsonify(pending=True), 202
+    return jsonify(ZIGZAG.pop(zz_id))
 
 
 @app.post("/api/enrich")
@@ -167,10 +185,52 @@ def image():
     return resp
 
 
+LINK_SCHEME = "playlist-extractor"
+
+
+def register_link_handler():
+    """Windows: lets the zig-zag.fm userscript start the app with a playlist-extractor:// link
+    (current user only, no admin rights; the browser asks once before opening it)."""
+    if sys.platform != "win32" or not getattr(sys, "frozen", False):
+        return
+    try:
+        import winreg
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, rf"Software\Classes\{LINK_SCHEME}") as k:
+            winreg.SetValueEx(k, None, 0, winreg.REG_SZ, "URL:Playlist Extractor")
+            winreg.SetValueEx(k, "URL Protocol", 0, winreg.REG_SZ, "")
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, rf"Software\Classes\{LINK_SCHEME}\shell\open\command") as k:
+            winreg.SetValueEx(k, None, 0, winreg.REG_SZ, f'"{sys.executable}" "%1"')
+    except OSError:
+        pass
+
+
+def page_query():
+    """"?url=…&zz=…" for the page when the app was opened by a playlist-extractor:// link, else ""."""
+    link = next((a for a in sys.argv[1:] if a.startswith(LINK_SCHEME + ":")), "")
+    q = parse_qs(urlparse(link).query)
+    keep = {k: q[k][0] for k in ("url", "zz") if q.get(k)}
+    return "?" + urlencode(keep) if keep else ""
+
+
+def running_instance():
+    """Port of a Playlist Extractor already running on the usual port, else None."""
+    try:
+        if requests.get("http://127.0.0.1:8765/api/version", timeout=2).json().get("app") == "playlist-extractor":
+            return 8765
+    except (requests.RequestException, ValueError):
+        pass
+    return None
+
+
 if __name__ == "__main__":
+    query = page_query()
+    if query and running_instance():  # already open: just show the playlist in a new tab
+        webbrowser.open(f"http://127.0.0.1:8765/{query}")
+        sys.exit(0)
     update_if_needed()
+    register_link_handler()
     PORT = free_port()
-    threading.Timer(1.0, lambda: webbrowser.open(f"http://127.0.0.1:{PORT}")).start()
+    threading.Timer(1.0, lambda: webbrowser.open(f"http://127.0.0.1:{PORT}/{query}")).start()
     print(f"\n  Playlist Extractor {VERSION} running at http://127.0.0.1:{PORT}")
     print("  Keep this window open while you use the app; close it to quit.\n")
     app.run(host="127.0.0.1", port=PORT, debug=False, threaded=True)

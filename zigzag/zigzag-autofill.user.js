@@ -1,10 +1,11 @@
 // ==UserScript==
 // @name         zig-zag.fm : remplissage depuis Playlist Extractor
-// @version      0.7.0
-// @description  Remplit le formulaire "Add a release" depuis un lien de playlist YouTube, avec Playlist Extractor ouvert sur le PC. Ne publie rien.
+// @version      0.8.0
+// @description  Remplit le formulaire "Add a release" depuis un lien de playlist YouTube, recherché par Playlist Extractor (lancé au besoin sous Windows). Ne publie rien.
 // @match        https://zig-zag.fm/*
 // @match        https://www.zig-zag.fm/*
 // @grant        GM_xmlhttpRequest
+// @grant        GM_openInTab
 // @connect      127.0.0.1
 // ==/UserScript==
 (function () {
@@ -143,56 +144,40 @@
     return { missing, check };
   }
 
-  // ---------- Depuis un lien de playlist YouTube : Playlist Extractor (ouvert sur ce PC) fait les recherches ----------
+  // ---------- Depuis un lien de playlist YouTube : Playlist Extractor fait la recherche dans son propre onglet ----------
+  // L'appli ouvre la playlist (on voit ses résultats), puis lui laisse les données de l'album, que l'on vient chercher ici.
   const APP = 'http://127.0.0.1:8765';
-  const call = (path, body) => new Promise((ok, ko) => GM_xmlhttpRequest({
-    method: body ? 'POST' : 'GET', url: APP + path, headers: { 'Content-Type': 'application/json' },
-    data: body && JSON.stringify(body), responseType: 'json', timeout: 120000,
-    onload: r => { const j = typeof r.response === 'string' ? JSON.parse(r.response) : r.response; r.status === 200 ? ok(j) : ko(new Error(j?.error || `erreur ${r.status}`)); },
-    onerror: () => ko(new Error('Playlist Extractor ne répond pas : lancez l\'appli sur ce PC, puis réessayez.')),
-    ontimeout: () => ko(new Error('Playlist Extractor met trop de temps à répondre.')),
+  const call = path => new Promise(ok => GM_xmlhttpRequest({
+    method: 'GET', url: APP + path, responseType: 'json', timeout: 3000,
+    onload: r => ok({ status: r.status, json: typeof r.response === 'string' ? JSON.parse(r.response || 'null') : r.response }),
+    onerror: () => ok(null), ontimeout: () => ok(null),
   }));
-  const regionNames = new Intl.DisplayNames(['en'], { type: 'region' });
+  let appUp = false;  // tenu à jour à l'avance : lancer l'appli par un lien doit se faire dans le clic
+  const checkApp = async () => { appUp = (await call('/api/version'))?.json?.app === 'playlist-extractor'; };
+  const isWindows = /Win/.test(navigator.platform);
 
-  // Même choix que l'appli : l'album le plus représenté dans la playlist, tous les morceaux de la playlist en pistes.
-  async function fromPlaylist(url, log) {
-    log('Lecture de la playlist par Playlist Extractor…');
-    const pl = await call('/api/playlist', { url });
-    const metas = new Array(pl.videos.length);
-    let next = 0, done = 0;
-    const worker = async () => {
-      while (next < pl.videos.length) {
-        const i = next++, v = pl.videos[i];
-        try { metas[i] = await call('/api/enrich', { title: v.title, channel: v.channel, url: v.url, playlist: pl.title }); }
-        catch { metas[i] = { found: false }; }
-        log(`Recherche des infos : ${++done} / ${pl.videos.length} morceaux…`);
+  // Partie synchrone (dans le clic) : ouvre l'onglet de l'appli, ou lance l'appli (Windows) par son lien.
+  function openApp(url, id) {
+    const q = `?${new URLSearchParams({ url, zz: id })}`;
+    if (appUp) { GM_openInTab(`${APP}/${q}`, { active: false, insert: true }); return true; }
+    if (!isWindows) return false;
+    location.href = `playlist-extractor://open${q}`;  // le navigateur demande d'ouvrir Playlist Extractor
+    return true;
+  }
+
+  async function waitForApp(id, log) {
+    for (let t = 0; t < 600; t += 2) {
+      const r = await call(`/api/zz/${id}`);
+      if (r?.status === 200) {
+        if (r.json?.error) throw new Error(`Playlist Extractor : ${r.json.error}`);
+        return r.json;
       }
-    };
-    await Promise.all([1, 2, 3, 4].map(worker));
-    const found = metas.filter(m => m?.found && m.album);
-    if (!found.length) throw new Error('Aucun album reconnu dans cette playlist.');
-    const key = m => m.album_id || `${m.album_artist}|${m.album}`;
-    const count = new Map();
-    for (const m of found) count.set(key(m), (count.get(key(m)) || 0) + 1);
-    const best = [...count].sort((a, b) => b[1] - a[1])[0][0];
-    const album = found.filter(m => key(m) === best);
-    const rank = c => ({ high: 3, medium: 2, low: 1 })[c] || 0;
-    const labelOf = [...album].filter(m => m.label).sort((a, b) => rank(b.label_confidence) - rank(a.label_confidence) || (b.label_score || 0) - (a.label_score || 0))[0];
-    const first = album[0], any = f => album.map(f).find(Boolean) || '';
-    const cc = any(m => m.release_country);
-    return {
-      source: 'playlist-extractor',
-      title: first.album,
-      year: any(m => m.first_year) || (any(m => m.release_date) || '').slice(0, 4),
-      country: /^[A-Z]{2}$/.test(cc) ? regionNames.of(cc) : cc,
-      format: any(m => m.album_formats?.[0]?.name),
-      artist: first.album_artist || '',
-      label: labelOf?.label || '',
-      support: any(m => m.bandcamp_url),
-      cover: first.cover ? `${APP}/api/image?url=${encodeURIComponent(first.cover)}` : '',
-      genres: [...new Set([...album.flatMap(m => m.album_genres || []), ...found.flatMap(m => m.genres || [])].map(g => g.name))],
-      tracks: pl.videos.map(v => ({ title: v.name || v.title, video: v.url })),
-    };
+      log(r ? 'Playlist Extractor cherche les infos de la playlist (voir son onglet)…'
+        : t < 60 ? 'Démarrage de Playlist Extractor…' : 'Playlist Extractor ne répond pas : lancez-le, puis réessayez.');
+      if (!r && t >= 60) return null;
+      await sleep(2000);
+    }
+    throw new Error('Playlist Extractor met trop de temps.');
   }
 
   // ---------- Pochette et panneau ----------
@@ -209,7 +194,15 @@
     const isLink = /^https?:\/\/(www\.|m\.|music\.)?(youtube\.com|youtu\.be)\//.test(text);
     if (!isLink && !readData(text)) return log('Collez un lien de playlist YouTube, ou les données copiées avec "Copy for zig-zag".');
     if (!byPlaceholder('Release title')) return log('Ouvrez d\'abord le formulaire "Add a release".');
-    const data = isLink ? readData(JSON.stringify(await fromPlaylist(text, log))) : readData(text);
+    let data = readData(text);
+    if (isLink) {
+      const id = (crypto.randomUUID?.() || String(Math.random()).slice(2)).replace(/[^\w-]/g, '');
+      if (!openApp(text, id)) return log('Lancez Playlist Extractor sur cet ordinateur, puis réessayez.');
+      const found = await waitForApp(id, log);
+      if (!found) return;
+      data = readData(JSON.stringify(found));
+      if (!data) return log('Playlist Extractor a renvoyé des données inattendues.');
+    }
     log('Remplissage…');
     const { missing, check } = await fill(data, await getCover(data.cover));
     log([check.length && `À vérifier :\n- ${check.join('\n- ')}`, missing.length && `À compléter à la main :\n- ${missing.join('\n- ')}`,
@@ -227,6 +220,8 @@
     const sync = () => { box.style.display = document.querySelector('[data-testid="contribute-track-form"]') ? '' : 'none'; };
     sync();
     setInterval(sync, 500);
+    checkApp();
+    setInterval(() => { if (box.style.display !== 'none') checkApp(); }, 4000);
     const log = m => { box.querySelector('#zz-log').textContent = m; };
     const go = box.querySelector('#zz-go');
     go.onclick = async () => {
