@@ -33,6 +33,9 @@ except ImportError:
 GETSONGBPM_API_KEY = os.environ.get("GETSONGBPM_API_KEY", getattr(_secrets, "GETSONGBPM_API_KEY", ""))
 # Discogs personal access token: unlocks Discogs search (the public API only gives pages whose id is known)
 DISCOGS_TOKEN = os.environ.get("DISCOGS_TOKEN", getattr(_secrets, "DISCOGS_TOKEN", ""))
+# Gemini API key: an AI search (Google Search grounding) for year, country and label when the music databases fall short
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", getattr(_secrets, "GEMINI_API_KEY", ""))
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
 
 UA = "PlaylistExtractor/1.0 (projet perso local)"
 session = requests.Session()
@@ -865,9 +868,10 @@ def resolve_label(votes):
             "label_alternatives": [f"{g['name']} ({', '.join(sorted(g['sources']))})" for g in others[:4]]}
 
 
-def album_label(deezer_label, yt, rgid, artist="", title=""):
-    """The album's label, cross-checked between YouTube's description, Deezer, MusicBrainz and Discogs."""
-    votes = []
+def album_label(deezer_label, yt, rgid, artist="", title="", extra=()):
+    """The album's label, cross-checked between YouTube's description, Deezer, MusicBrainz and Discogs
+    (and the AI search, passed in extra, when those leave a doubt)."""
+    votes = list(extra)
     if yt.get("p_line"):
         votes.append((yt["p_line"], "YouTube (℗ line)", 3))
     if yt.get("provided_by"):
@@ -883,6 +887,68 @@ def album_label(deezer_label, yt, rgid, artist="", title=""):
             for n in dict.fromkeys(names):  # each label weighs by its share of the editions
                 votes.append((n, source, weight * names.count(n) / len(names)))
     return resolve_label(votes)
+
+
+def first_release(rgid, artist="", title=""):
+    """Year and country of the album's earliest known edition (Discogs first, else MusicBrainz)."""
+    for editions, date_key in ((_discogs_versions(rgid, artist, title), "released"),
+                               (_mb_releases(rgid) if rgid else (), "date")):
+        dated = sorted((str(e.get(date_key))[:4], e.get("country") or "") for e in editions
+                       if str(e.get(date_key) or "")[:4].isdigit() and str(e.get(date_key))[:4] != "0000")
+        if dated:
+            year = dated[0][0]
+            return {"first_year": year, "release_country": next((c for y, c in dated if y == year and c), "")}
+    return {"first_year": "", "release_country": ""}
+
+
+AI_PROMPT = """Find the ORIGINAL first release of this music release (not a reissue or remaster):
+artist: {artist}
+title: {title}
+Search the web (Discogs, Bandcamp, label sites, press). Answer with JSON only, no other text:
+{{"year": "YYYY of the first release, or empty", "country": "country of that first release in English as Discogs writes it (e.g. France, UK, US), or empty", "label": "label of that first release, or empty", "sure": true or false}}
+Leave a field empty rather than guess."""
+
+
+@lru_cache(maxsize=256)
+def ai_release_facts(artist, title):
+    """Gemini with Google Search: year, country and label of an album's first release, with the pages it read.
+    Used only when Discogs and MusicBrainz say nothing or disagree; {} without a key or on any failure."""
+    if not (GEMINI_API_KEY and artist and title):
+        return {}
+    try:
+        r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent",
+                          headers={"x-goog-api-key": GEMINI_API_KEY, "Content-Type": "application/json"}, timeout=60,
+                          json={"contents": [{"parts": [{"text": AI_PROMPT.format(artist=artist, title=title)}]}],
+                                "tools": [{"google_search": {}}]})
+        cand = (r.json().get("candidates") or [{}])[0] if r.ok else {}
+    except (requests.RequestException, ValueError):
+        return {}
+    text = "".join(p.get("text", "") for p in (cand.get("content") or {}).get("parts") or [])
+    m = re.search(r"\{.*\}", text, re.S)
+    try:
+        facts = json.loads(m.group(0)) if m else {}
+    except ValueError:
+        return {}
+    sources = [{"title": c["web"].get("title") or "", "url": c["web"].get("uri") or ""}
+               for c in (cand.get("groundingMetadata") or {}).get("groundingChunks") or [] if c.get("web")]
+    year = str(facts.get("year") or "").strip()[:4]
+    out = {"year": year if year.isdigit() else "", "country": str(facts.get("country") or "").strip(),
+           "label": str(facts.get("label") or "").strip(), "sure": facts.get("sure") is True, "sources": sources[:5]}
+    return out if sources and (out["year"] or out["country"] or out["label"]) else {}  # no source read: not trusted
+
+
+def with_ai(label, first, artist, title):
+    """Fills the gaps the databases leave (no year, no country, no label or a doubtful one) with the AI search.
+    The AI is one more vote for the label; year and country only fill empty fields. -> label, first, ai_facts"""
+    if first["first_year"] and first["release_country"] and label.get("label_confidence") in ("high", "medium"):
+        return label, first, None
+    ai = ai_release_facts(artist, title)
+    if not ai:
+        return label, first, None
+    first = {"first_year": first["first_year"] or ai["year"], "release_country": first["release_country"] or ai["country"]}
+    if ai["label"] and label.get("label_confidence") not in ("high", "medium"):
+        label = dict(label, _ai_vote=(ai["label"], "Gemini (AI search)", 2 if ai["sure"] else 1))
+    return label, first, ai
 
 
 @lru_cache(maxsize=512)
@@ -1148,6 +1214,10 @@ def enrich(title, channel="", video_url="", playlist=""):
     formats = album_formats(rgid, bandcamp_url, album.get("release_date") or full_track.get("release_date"),
                             album_artist, alb_info.get("title") or "")
     label = album_label(album.get("label"), yt, rgid, album_artist, alb_info.get("title") or "")
+    first = first_release(rgid, album_artist, alb_info.get("title") or "")
+    label, first, ai_facts = with_ai(label, first, album_artist, alb_info.get("title") or "")
+    if "_ai_vote" in label:
+        label = album_label(album.get("label"), yt, rgid, album_artist, alb_info.get("title") or "", (label["_ai_vote"],))
     _add_genres(genres, [g["name"] for g in ((album.get("genres") or {}).get("data") or [])], "Deezer")
     _add_genres(genres, audiodb_track_genres(main, track["title"]), "TheAudioDB (track)")
     album_genres = [{"name": g["name"], "sources": g["sources"]}
@@ -1173,6 +1243,8 @@ def enrich(title, channel="", video_url="", playlist=""):
         "artists": artist_details,
         "deezer_url": track.get("link"),
         "album_formats": formats,
+        **first,
+        "ai_facts": ai_facts,
         "bandcamp_url": bandcamp_url,
         **track_audio_features(track["id"], video_url, main, track.get("title") or track_guess),
     }

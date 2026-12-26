@@ -1,0 +1,92 @@
+// End to end on fake data: app page (mocked API) -> "Copy for zig-zag" -> userscript on mock-form.html,
+// a mock that mirrors the real form's DOM (see the comment at its top).
+// Run: node zigzag/test.js  (needs Playwright)
+const { chromium } = require('playwright');
+const assert = require('assert');
+const path = require('path');
+const fs = require('fs');
+
+(async () => {
+  const b = await chromium.launch();
+  const app = await b.newPage();
+  const videos = ['Un', 'Deux', 'Trois'].map((n, i) => ({ name: n, title: 'A - ' + n, url: 'https://youtu.be/' + i, channel: 'A', tags: [], duration: 60 }));
+  await app.route('**/*', route => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/') return route.fulfill({ contentType: 'text/html', body: fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8') });
+    if (url.pathname === '/api/playlist') return route.fulfill({ json: { title: 'Disque', count: 3, videos, hidden: 0, owner: 'A', description: '', thumbnails: [] } });
+    if (url.pathname === '/api/enrich') {
+      const t = route.request().postDataJSON().title;
+      if (t === 'A - Trois') return route.fulfill({ json: { found: false } });  // unrecognised track must be kept
+      return route.fulfill({ json: { found: true, track: t, album: 'Disque', album_id: 1, album_artist: 'A', cover: 'https://e-cdn.dzcdn.net/c.jpg',
+        release_date: '2015-01-01', first_year: '1999', release_country: 'FR', album_formats: [{ name: 'Vinyl', editions: [], sources: ['Discogs'], count: 1 }],
+        album_genres: [{ name: 'House', sources: ['Deezer'] }], genres: [], ai_facts: { year: '', country: 'France', label: '', sure: true, sources: [{ title: 'discogs.com', url: 'https://example.com/x' }] }, artists: [{ name: 'A', picture: '', images: [], genres: [], descriptions: [], links: {}, audiodb_genres: [] }] } });
+    }
+    return route.fulfill({ json: {} });
+  });
+  await app.goto('http://127.0.0.1:8765/');
+  await app.evaluate(() => { window.copied = null; Object.defineProperty(navigator, 'clipboard', { value: { writeText: async t => { window.copied = t; } } }); });
+  await app.fill('#url', 'https://www.youtube.com/playlist?list=x');
+  await app.press('#url', 'Enter');
+  await app.waitForFunction(() => document.getElementById('barLabel').textContent === 'All info loaded.');
+  assert.match(await app.textContent('.alb-sub'), /First release: 1999, France/);
+  assert.strictEqual(await app.locator('.alb-sub .conf.ai').count(), 1);  // AI mark with its pages
+  await app.click('[data-zz]');
+  const copied = await app.evaluate(() => window.copied);
+  const data = JSON.parse(copied);
+  console.log(data);
+  assert.deepStrictEqual([data.title, data.year, data.country, data.format], ['Disque', '1999', 'France', 'Vinyl']);
+  assert.strictEqual(data.tracks.length, 3);
+  assert.ok(data.cover.startsWith('http://127.0.0.1:8765/api/image?url='));
+
+  const form = await b.newPage();
+  await form.goto('file://' + path.join(__dirname, 'mock-form.html'));
+  await form.evaluate(() => { const f = document.querySelector('[data-testid="contribute-track-form"]'); window.formEl = f; f.remove(); });
+  await form.evaluate(() => { window.GM_xmlhttpRequest = o => o.onload({ status: 200, response: new Blob(['x'], { type: 'image/png' }) }); });
+  await form.addScriptTag({ path: path.join(__dirname, 'zigzag-autofill.user.js') });
+  assert.strictEqual(await form.isVisible('#zz-panel'), false);  // hidden away from the form
+  await form.evaluate(() => document.body.append(window.formEl));
+  await form.waitForSelector('#zz-panel', { state: 'visible' });
+  await form.fill('#zz-data', copied);
+  await form.click('#zz-go');
+  await form.waitForFunction(() => !document.getElementById('zz-go').disabled);
+  const r = await form.evaluate(() => ({ title: document.querySelector('[placeholder="Release title"]').value,
+    year: document.querySelector('[placeholder="Missing year"]').value, artist: document.querySelector('[placeholder^="Search existing artists"]').value,
+    state: window.state, log: document.getElementById('zz-log').textContent }));
+  console.log(JSON.stringify(r, null, 1));
+  assert.deepStrictEqual([r.title, r.year, r.artist], ['Disque', '1999', 'A']);
+  assert.deepStrictEqual([r.state.country, r.state.format, r.state.genre], [['France'], ['Vinyl'], ['House']]);
+  assert.strictEqual(r.state.cover, 'cover.png');
+  assert.deepStrictEqual(r.state.tracks.map(t => [t.name, t.video]), videos.map(v => [v.name, v.url]));
+  assert.match(r.log, /validez le cadrage/);
+  assert.match(r.log, /label \(inconnu\)/);
+  assert.doesNotMatch(r.log, /titre|année|pays|format|genres \(|pochette$/m);
+  assert.match(r.log, /lien de soutien \(Bandcamp/);
+
+  // Same form, filled from a playlist link: the script asks the local app (mocked here) itself.
+  await form.reload();
+  await form.evaluate(json => {
+    const meta = JSON.parse(json);
+    window.GM_xmlhttpRequest = o => setTimeout(() => {
+      const path = new URL(o.url).pathname, body = o.data && JSON.parse(o.data);
+      if (path === '/api/playlist') return o.onload({ status: 200, response: { title: 'Disque', videos: meta.videos } });
+      if (path === '/api/enrich') return o.onload({ status: 200, response: body.title === 'A - Trois' ? { found: false } : meta.enrich });
+      if (path === '/api/image') return o.onload({ status: 200, response: new Blob(['x'], { type: 'image/jpeg' }) });
+      o.onerror();
+    }, 20);
+  }, JSON.stringify({ videos, enrich: { found: true, album: 'Disque', album_id: 1, album_artist: 'A', cover: 'https://e-cdn.dzcdn.net/c.jpg',
+    release_date: '2015-01-01', first_year: '1999', release_country: 'FR', album_formats: [{ name: 'Vinyl' }], label: 'Lbl', label_confidence: 'high',
+    bandcamp_url: 'https://a.bandcamp.com/album/disque', album_genres: [{ name: 'House' }], genres: [] } }));
+  await form.addScriptTag({ path: path.join(__dirname, 'zigzag-autofill.user.js') });
+  await form.fill('#zz-data', 'https://www.youtube.com/playlist?list=x');
+  await form.click('#zz-go');
+  await form.waitForFunction(() => !document.getElementById('zz-go').disabled);
+  const r2 = await form.evaluate(() => ({ title: document.querySelector('[placeholder="Release title"]').value,
+    year: document.querySelector('[placeholder="Missing year"]').value, label: document.querySelector('[placeholder^="Search existing labels"]').value,
+    support: document.querySelector('[placeholder="https://…"]').value, state: window.state, log: document.getElementById('zz-log').textContent }));
+  console.log(JSON.stringify(r2, null, 1));
+  assert.deepStrictEqual([r2.title, r2.year, r2.label, r2.support], ['Disque', '1999', 'Lbl', 'https://a.bandcamp.com/album/disque']);
+  assert.deepStrictEqual([r2.state.country, r2.state.format, r2.state.genre, r2.state.cover], [['France'], ['Vinyl'], ['House'], 'cover.jpeg']);
+  assert.deepStrictEqual(r2.state.tracks.map(t => [t.name, t.video]), videos.map(v => [v.name, v.url]));
+  console.log('OK');
+  await b.close();
+})().catch(e => { console.error(e); process.exit(1); });

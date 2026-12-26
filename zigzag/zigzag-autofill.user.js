@@ -1,0 +1,240 @@
+// ==UserScript==
+// @name         zig-zag.fm : remplissage depuis Playlist Extractor
+// @version      0.7.0
+// @description  Remplit le formulaire "Add a release" depuis un lien de playlist YouTube, avec Playlist Extractor ouvert sur le PC. Ne publie rien.
+// @match        https://zig-zag.fm/*
+// @match        https://www.zig-zag.fm/*
+// @grant        GM_xmlhttpRequest
+// @connect      127.0.0.1
+// ==/UserScript==
+(function () {
+  'use strict';
+
+  const COUNTRIES = { US: 'United States', UK: 'United Kingdom' };
+  // Formats de Playlist Extractor absents tels quels de la liste du site (la casse, elle, n'importe pas).
+  const FORMATS = { '8-Track': '8-Track Cartridge', SACD: 'CD' };
+  const norm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+  // Le texte copié par le bouton "Copy for zig-zag" de Playlist Extractor.
+  function readData(text) {
+    let d;
+    try { d = JSON.parse(text); } catch { return null; }
+    if (d?.source !== 'playlist-extractor' || !Array.isArray(d.tracks) || !Array.isArray(d.genres)) return null;
+    return { ...d, country: COUNTRIES[d.country] || d.country, format: FORMATS[d.format] || d.format };
+  }
+
+  // ---------- Remplissage de la page ----------
+  // Repères pris dans le code du vrai formulaire (www.zig-zag.fm, décembre 2026) :
+  // champs de recherche avec aria-label "Search countries" / "Search formats" / "Search genres",
+  // suggestions = boutons voisins du champ, pistes en onglets (track-row-N, bouton add-track),
+  // pochette = input file qui ouvre une fenêtre de cadrage.
+  const sleep = ms => new Promise(f => setTimeout(f, ms));
+  const visible = el => el.getClientRects().length > 0;
+  const own = el => !el.closest('#zz-panel');
+  const form = () => document.querySelector('[data-testid="contribute-track-form"]') || document;
+
+  // Passe par le setter natif pour que React voie la saisie.
+  function setValue(input, value) {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, String(value));
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  async function waitFor(get, ms = 8000) {
+    for (let t = 0; t < ms; t += 100) { const v = get(); if (v) return v; await sleep(100); }
+    return null;
+  }
+
+  const inputs = (root = form()) => [...root.querySelectorAll('input')].filter(i => own(i) && visible(i));
+  const byPlaceholder = (text, root) => inputs(root).find(i => i.placeholder.startsWith(text));
+  // Champ de recherche, une fois le vocabulaire chargé (il est désactivé pendant "Loading formats…").
+  const searchInput = label => waitFor(() => inputs().find(i => i.getAttribute('aria-label') === label && !i.disabled));
+
+  // Libellé d'une suggestion sans l'étiquette de source des genres ("map", "community").
+  const optionText = el => [...el.childNodes]
+    .filter(n => !(n.nodeType === 1 && n.matches('[data-testid="genre-source-tag"]')))
+    .map(n => n.textContent).join('').trim();
+
+  // Tape dans un champ de recherche puis clique la suggestion au libellé exact, parmi les boutons du champ.
+  // Le site n'affiche que 8 suggestions ("Vinyl" passe après "CD, Vinyl"…) : pour les formats et genres,
+  // Entrée choisit le libellé exact parmi toute la liste. Pas pour les pays, où Entrée accepte n'importe quel texte.
+  const pressEnter = input => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true, cancelable: true }));
+
+  async function pick(label, wanted) {
+    if (!wanted) return false;
+    const input = await searchInput(label);
+    if (!input) return false;
+    input.focus();
+    setValue(input, wanted);
+    const useEnter = label !== 'Search countries';
+    const option = await waitFor(() => {
+      if (useEnter) { pressEnter(input); if (input.value === '') return 'enter'; }
+      return [...input.parentElement.querySelectorAll('button')]
+        .find(b => visible(b) && !b.disabled && norm(optionText(b)) === norm(wanted));
+    }, 5000);
+    if (option === 'enter') { await sleep(150); return true; }
+    if (option) { option.click(); await sleep(150); return true; }
+    // Pas de libellé exact : on note ce que le site propose pour un début du mot, pour savoir quoi faire correspondre.
+    setValue(input, wanted.slice(0, 3));
+    await sleep(800);
+    seen[label] = [...input.parentElement.querySelectorAll('button')].filter(visible).map(optionText)
+      .filter(t => t && !/^Use “/.test(t));
+    setValue(input, '');
+    return false;
+  }
+  let seen = {};
+
+  async function fill(data, coverBlob) {
+    const missing = [], check = [];
+    seen = {};
+    const text = (ph, value, label, root) => {
+      const input = byPlaceholder(ph, root);
+      if (input && value) setValue(input, value); else missing.push(label);
+    };
+    if (!data.year) missing.push('année');
+    text('Release title', data.title, 'titre');
+    if (data.year) text('Missing year', data.year, 'année');
+    if (!await pick('Search countries', data.country)) missing.push(`pays (${data.country || 'inconnu'})`);
+    if (!await pick('Search formats', data.format)) missing.push(`format (${data.format || 'inconnu'})`);
+
+    let genres = 0;
+    for (const g of data.genres) if (await pick('Search genres', g)) genres++;
+    if (!genres) missing.push(`genres (${data.genres.join(', ') || 'aucun connu'})`);
+    else if (genres < data.genres.length) check.push('genres : seuls ceux qui existent sur le site ont été ajoutés');
+
+    // Artiste et label : on tape le nom, à vous de choisir la fiche existante ou "add as a new".
+    for (const [kind, name] of [['artist', data.artist], ['label', data.label]]) {
+      const input = byPlaceholder(`Search existing ${kind}s`);
+      const fr = kind === 'artist' ? 'artiste' : 'label';
+      if (input && name) { setValue(input, name); check.push(`${fr} : choisissez "${name}" dans la liste`); }
+      else missing.push(name ? fr : `${fr} (inconnu)`);
+    }
+
+    for (let n = 0; n < data.tracks.length; n++) {
+      if (n > 0) {
+        const add = form().querySelector('[data-testid="add-track"]');
+        if (!add) { missing.push(`pistes ${n + 1} à ${data.tracks.length} (bouton d'ajout introuvable)`); break; }
+        add.click();
+      }
+      const row = await waitFor(() => form().querySelector(`[data-testid="track-row-${n}"]`), 3000);
+      if (!row) { missing.push(`pistes ${n + 1} à ${data.tracks.length}`); break; }
+      const track = data.tracks[n];
+      text('Track title', track.title, `titre piste ${n + 1}`, row);
+      text('https://www.youtube.com', track.video, `vidéo piste ${n + 1} (${track.title})`, row);
+    }
+    if (data.tracks.length) check.push('pistes : confirmez les doublons si le site en signale');
+    const support = byPlaceholder('https://…', form().querySelector('[data-testid="contribute-support-section"]') || undefined);
+    if (support && data.support) { setValue(support, data.support); check.push('lien de soutien : page Bandcamp trouvée, vérifiez-la'); }
+    else missing.push('lien de soutien (Bandcamp, site, Discogs…)');
+
+    // En dernier : la pochette ouvre une fenêtre de cadrage à valider.
+    const fileInput = [...form().querySelectorAll('input[type="file"]')].find(own);
+    if (fileInput && coverBlob) {
+      const dt = new DataTransfer();
+      const type = coverBlob.type || 'image/jpeg';
+      dt.items.add(new File([coverBlob], `cover.${type.split('/')[1]}`, { type }));
+      fileInput.files = dt.files;
+      fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+      check.push('pochette : validez le cadrage');
+    } else missing.push('pochette');
+    for (const [label, opts] of Object.entries(seen))
+      if (opts.length) check.push(`${label.replace('Search ', '')} proposés par le site : ${opts.join(', ')}`);
+    return { missing, check };
+  }
+
+  // ---------- Depuis un lien de playlist YouTube : Playlist Extractor (ouvert sur ce PC) fait les recherches ----------
+  const APP = 'http://127.0.0.1:8765';
+  const call = (path, body) => new Promise((ok, ko) => GM_xmlhttpRequest({
+    method: body ? 'POST' : 'GET', url: APP + path, headers: { 'Content-Type': 'application/json' },
+    data: body && JSON.stringify(body), responseType: 'json', timeout: 120000,
+    onload: r => { const j = typeof r.response === 'string' ? JSON.parse(r.response) : r.response; r.status === 200 ? ok(j) : ko(new Error(j?.error || `erreur ${r.status}`)); },
+    onerror: () => ko(new Error('Playlist Extractor ne répond pas : lancez l\'appli sur ce PC, puis réessayez.')),
+    ontimeout: () => ko(new Error('Playlist Extractor met trop de temps à répondre.')),
+  }));
+  const regionNames = new Intl.DisplayNames(['en'], { type: 'region' });
+
+  // Même choix que l'appli : l'album le plus représenté dans la playlist, tous les morceaux de la playlist en pistes.
+  async function fromPlaylist(url, log) {
+    log('Lecture de la playlist par Playlist Extractor…');
+    const pl = await call('/api/playlist', { url });
+    const metas = new Array(pl.videos.length);
+    let next = 0, done = 0;
+    const worker = async () => {
+      while (next < pl.videos.length) {
+        const i = next++, v = pl.videos[i];
+        try { metas[i] = await call('/api/enrich', { title: v.title, channel: v.channel, url: v.url, playlist: pl.title }); }
+        catch { metas[i] = { found: false }; }
+        log(`Recherche des infos : ${++done} / ${pl.videos.length} morceaux…`);
+      }
+    };
+    await Promise.all([1, 2, 3, 4].map(worker));
+    const found = metas.filter(m => m?.found && m.album);
+    if (!found.length) throw new Error('Aucun album reconnu dans cette playlist.');
+    const key = m => m.album_id || `${m.album_artist}|${m.album}`;
+    const count = new Map();
+    for (const m of found) count.set(key(m), (count.get(key(m)) || 0) + 1);
+    const best = [...count].sort((a, b) => b[1] - a[1])[0][0];
+    const album = found.filter(m => key(m) === best);
+    const rank = c => ({ high: 3, medium: 2, low: 1 })[c] || 0;
+    const labelOf = [...album].filter(m => m.label).sort((a, b) => rank(b.label_confidence) - rank(a.label_confidence) || (b.label_score || 0) - (a.label_score || 0))[0];
+    const first = album[0], any = f => album.map(f).find(Boolean) || '';
+    const cc = any(m => m.release_country);
+    return {
+      source: 'playlist-extractor',
+      title: first.album,
+      year: any(m => m.first_year) || (any(m => m.release_date) || '').slice(0, 4),
+      country: /^[A-Z]{2}$/.test(cc) ? regionNames.of(cc) : cc,
+      format: any(m => m.album_formats?.[0]?.name),
+      artist: first.album_artist || '',
+      label: labelOf?.label || '',
+      support: any(m => m.bandcamp_url),
+      cover: first.cover ? `${APP}/api/image?url=${encodeURIComponent(first.cover)}` : '',
+      genres: [...new Set([...album.flatMap(m => m.album_genres || []), ...found.flatMap(m => m.genres || [])].map(g => g.name))],
+      tracks: pl.videos.map(v => ({ title: v.name || v.title, video: v.url })),
+    };
+  }
+
+  // ---------- Pochette et panneau ----------
+  function getCover(url) {
+    if (!/^http:\/\/127\.0\.0\.1:\d+\//.test(url)) return Promise.resolve(null);
+    return new Promise(ok => GM_xmlhttpRequest({
+      method: 'GET', url, responseType: 'blob',
+      onload: r => ok(r.status === 200 ? r.response : null), onerror: () => ok(null),
+    }));
+  }
+
+  async function run(input, log) {
+    const text = input.trim();
+    const isLink = /^https?:\/\/(www\.|m\.|music\.)?(youtube\.com|youtu\.be)\//.test(text);
+    if (!isLink && !readData(text)) return log('Collez un lien de playlist YouTube, ou les données copiées avec "Copy for zig-zag".');
+    if (!byPlaceholder('Release title')) return log('Ouvrez d\'abord le formulaire "Add a release".');
+    const data = isLink ? readData(JSON.stringify(await fromPlaylist(text, log))) : readData(text);
+    log('Remplissage…');
+    const { missing, check } = await fill(data, await getCover(data.cover));
+    log([check.length && `À vérifier :\n- ${check.join('\n- ')}`, missing.length && `À compléter à la main :\n- ${missing.join('\n- ')}`,
+      'Rien n\'est publié. Relisez avant d\'envoyer.'].filter(Boolean).join('\n\n'));
+  }
+
+  function panel() {
+    const box = document.createElement('div');
+    box.id = 'zz-panel';
+    box.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:99999;width:300px;padding:12px;background:#222;color:#eee;border:1px solid #a60;font:13px sans-serif';
+    box.innerHTML = '<textarea id="zz-data" placeholder="Lien de la playlist YouTube (ou Copy for zig-zag)" rows="3" style="width:100%;box-sizing:border-box"></textarea>' +
+      '<button id="zz-go">Remplir</button><div id="zz-log" style="white-space:pre-wrap;max-height:200px;overflow:auto"></div>';
+    document.body.append(box);
+    // Le site est une seule page : on montre l'encart seulement quand le formulaire "Add a release" est ouvert.
+    const sync = () => { box.style.display = document.querySelector('[data-testid="contribute-track-form"]') ? '' : 'none'; };
+    sync();
+    setInterval(sync, 500);
+    const log = m => { box.querySelector('#zz-log').textContent = m; };
+    const go = box.querySelector('#zz-go');
+    go.onclick = async () => {
+      go.disabled = true;
+      try { await run(box.querySelector('#zz-data').value, log); }
+      catch (e) { log(`Erreur : ${e.message}`); }
+      go.disabled = false;
+    };
+  }
+  panel();
+})();

@@ -45,6 +45,18 @@ By hand, if you prefer: `pip install -r requirements.txt` then `python app.py`.
 
 Private or deleted videos are skipped. The playlist must be public or unlisted.
 
+## Filling the zig-zag.fm "Add a release" form
+
+1. Install [Tampermonkey](https://www.tampermonkey.net) and add `zigzag/zigzag-autofill.user.js` as a new script.
+2. Open this app on the same computer.
+3. On zig-zag.fm, open "Add a release", paste the YouTube playlist link into the small panel (bottom right) and click **Remplir**. The script asks this app to look the playlist up, then fills the form.
+
+Or, here, extract the playlist, wait for "All info loaded", click **Copy for zig-zag** on the album card and paste that into the panel instead of the link (useful when a playlist holds several albums).
+
+Keep this app running (the cover is downloaded from it). The script fills title, year, country, format, genres (those that exist on the site), the tracks, the cover and the Bandcamp page as support link; it types the artist and label names so you pick the right entry; you still frame the cover and confirm duplicate warnings. It never submits: check it, then publish yourself.
+
+`node zigzag/test.js` runs it on `zigzag/mock-form.html`, a mock built from the real form's code.
+
 ## Where the info comes from
 
 Free sources, no account or API key: Genius (artist photos and description), Wikipedia in English and French (descriptions, label articles), Discogs (artist and label profiles), Bandcamp (artist, label and album pages, "about" texts and pictures), Wikidata (label logos, founders, parent companies), Deezer (album, cover, release date, label, genres, photo, BPM when known, 30-second audio preview), MusicBrainz (country of origin, album and artist genres), TheAudioDB (photos, genres and styles) and Wikimedia Commons (photos). BPM and key are cross-checked with [GetSongBPM](https://getsongbpm.com). Genres from every source are merged: those cited by several sources come first, and hovering over a genre shows where it came from.

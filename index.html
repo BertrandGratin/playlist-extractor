@@ -140,6 +140,7 @@
   .links a:hover { color: var(--magenta); }
   .alb-link { color: var(--muted); font-size: 12px; font-family: var(--sans); }
   .alb-link:hover { color: var(--magenta); }
+  button.zz { background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; }
   .strip { grid-column: 1 / -1; display: flex; gap: 4px; overflow-x: auto; padding-bottom: 2px; }
   .strip .shot { position: relative; flex: none; }
   .strip img { width: 84px; height: 84px; object-fit: cover; cursor: pointer; display: block; outline: 2px solid transparent;
@@ -208,6 +209,7 @@
   .conf.hi { color: var(--green); }
   .conf.mid { color: var(--muted); }
   .conf.lo { color: var(--orange); }
+  .conf.ai { color: var(--orange); border: 1px solid currentColor; padding: 1px 3px; font-size: 9px; }
   .tipbox { position: fixed; z-index: 50; width: 270px; padding: 12px 14px; background: #161616; color: var(--text);
             border: 1px solid #333; border-radius: 4px; box-shadow: 0 8px 24px rgba(0,0,0,.6); font-size: 12.5px;
             line-height: 1.45; pointer-events: none; opacity: 0; transition: opacity .12s; }
@@ -580,6 +582,16 @@ const LABEL_TEXT = {
   medium: "Only one source gives this label, the others say nothing. Probably right.",
   low: "The sources credit different labels: check the other possible labels below.",
 };
+const regionName = cc => (/^[A-Z]{2}$/.test(cc || "") && regionNames ? regionNames.of(cc) : cc || "");
+/* What the AI search (Gemini + Google Search) found when the music databases fell short, with the pages it read */
+function aiMark(ai) {
+  if (!ai) return "";
+  const facts = [["Year", ai.year], ["Country", ai.country], ["Label", ai.label]].filter(f => f[1]);
+  const tip = `<div class="tip-h">AI search${ai.sure ? "" : " (unsure)"}</div><p>Used only where Discogs and MusicBrainz say nothing or disagree. Check it.</p>` +
+    `<p>${facts.map(f => `${f[0]}: ${esc(f[1])}`).join("<br>")}</p><div class="tip-l">Pages read</div><p>${ai.sources.map(x => esc(x.title || x.url)).join(", ")}</p>`;
+  const links = ai.sources.map(x => `<a href="${esc(x.url)}" target="_blank" rel="noopener" title="${esc(x.title)}">↗</a>`).join("");
+  return ` <span class="conf ai" tabindex="0" data-tip="${esc(tip)}">AI</span>${links}`;
+}
 function confMark(what, level, sources, alts, texts) {
   const c = CONF_TEXT[level] && [...CONF_TEXT[level]];
   if (c && texts?.[level]) c[3] = texts[level];
@@ -835,6 +847,9 @@ function addAlbum(e, trackIdx) {
     Object.assign(entry, { label: e.label, labelConf: e.label_confidence, labelSources: e.label_sources, labelAlts: e.label_alternatives, labelScore: e.label_score });
   }
   if (!entry.formats?.length) entry.formats = e.album_formats || [];
+  entry.firstYear = entry.firstYear || e.first_year;
+  entry.country = entry.country || e.release_country;
+  entry.ai = entry.ai || e.ai_facts;
   if (entry.label) addLabel(entry.label, key);
   maybeAlbumCover(!(data.thumbnails || []).length);
   entry.tracks.add(trackIdx);
@@ -850,12 +865,35 @@ function addAlbum(e, trackIdx) {
     <div class="alb-sub">
       ${esc(entry.artist || "")}<br>
       ${entry.date ? `${esc(fmtDate(entry.date))}<br>` : ""}
+      ${entry.firstYear || entry.country ? `<span title="Earliest known edition">First release: ${esc([entry.firstYear, regionName(entry.country)].filter(Boolean).join(", "))}</span>${aiMark(entry.ai)}<br>` : ""}
       ${entry.label ? `<button class="label-link jump" data-jump="${labelKey(entry.label)}" data-label="${labelKey(entry.label)}">${esc(entry.label)}</button>${confMark("labels", entry.labelConf, entry.labelSources, entry.labelAlts, LABEL_TEXT)}<br>` : ""}
+      <button class="alb-link zz" data-zz="${esc(key)}" title="Copy this album for the zig-zag.fm userscript">Copy for zig-zag</button><br>
       ${entry.bandcamp ? `<a class="alb-link" href="${esc(entry.bandcamp)}" target="_blank" rel="noopener">Bandcamp ↗</a>` : ""}
     </div>
     ${entry.formats.length ? `<div class="chips fmts">${fmtChips(entry.formats)}</div>` : ""}
     ${entry.genres.length ? `<div class="chips">${entry.genres.map(g =>
       `<span class="chip" title="Source: ${esc(g.sources.join(", "))}">${esc(g.name)}</span>`).join("")}</div>` : ""}`;
+}
+
+/* ---------- zig-zag.fm export (pasted into zigzag/zigzag-autofill.user.js) ---------- */
+function zigzagData(key) {
+  const alb = albums.get(key), idx = new Set(alb.tracks);
+  if (mainAlbum() === alb) data.videos.forEach((v, i) => { if (v.meta && !v.meta.found) idx.add(i); });  // unrecognised tracks of an album playlist
+  const videos = [...idx].sort((a, b) => a - b).map(i => data.videos[i]);
+  const cc = alb.country || "";
+  return {
+    source: "playlist-extractor",
+    title: alb.title,
+    year: alb.firstYear || (alb.date || "").slice(0, 4),
+    country: regionName(cc),
+    format: alb.formats?.[0]?.name || "",
+    artist: alb.artist || "",
+    label: alb.label || "",
+    support: alb.bandcamp || "",
+    cover: alb.cover ? location.origin + dl(alb.cover, `${alb.artist} - ${alb.title}`) : "",
+    genres: [...new Set([...alb.genres, ...videos.flatMap(v => v.meta?.genres || [])].map(g => g.name))],
+    tracks: videos.map(v => ({ title: v.name || v.title, video: v.url })),
+  };
 }
 
 /* ---------- Progressive loading ---------- */
@@ -899,6 +937,12 @@ $("results").addEventListener("click", e => {
     copy(c.dataset.copyText ?? data.videos[c.dataset.i][c.dataset.copy]);
     c.classList.add("done"); c.innerHTML = CHECK;
     setTimeout(() => { c.classList.remove("done"); c.innerHTML = icon; }, 1500);
+    return;
+  }
+  const z = e.target.closest("[data-zz]");
+  if (z) {
+    copy(JSON.stringify(zigzagData(z.dataset.zz)));
+    if (data.videos.some(v => !v.meta)) alert("Some tracks are still loading: copy again once all info is loaded.");
     return;
   }
   const j = e.target.closest("[data-jump]");

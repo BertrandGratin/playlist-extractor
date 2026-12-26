@@ -1,0 +1,62 @@
+<!doctype html>
+<!-- Mock of zig-zag.fm's "Add a release" form, mirroring the real DOM (read from the site's public JS, Dec 2026):
+     search fields by aria-label with suggestion buttons next to the input, genre buttons carrying a source tag,
+     vocabularies loading (input disabled) at first, tracks as tabs (only the open track-row-N is rendered),
+     a cover input that opens a crop window. Records what the form state ends up holding in window.state. -->
+<body>
+<div id="filters"><input type="search" aria-label="Search formats" placeholder="Search formats..."><button>Vinyl</button></div>
+<div data-testid="contribute-track-form">
+  <input placeholder="Release title"><input type="number" placeholder="Missing year">
+  <div id="country"></div><div id="format"></div>
+  <div><span>Cover</span><input type="file" data-testid="image-upload-input" accept="image/jpeg,image/png,image/webp"></div>
+  <div id="genre"></div>
+  <div><input placeholder="Search existing artists"></div>
+  <div><input placeholder="Search existing labels"></div>
+  <div data-testid="contribute-support-section"><input placeholder="https://…"></div>
+  <div data-testid="contribute-tracklist-section"><div id="row"></div><button type="button" data-testid="add-track"><span aria-hidden="true">+</span>Add another track</button></div>
+</div>
+<script>
+const state = window.state = { country: [], format: [], genre: [], tracks: [{ name: '', video: '' }], open: 0, crop: false };
+function shell(id, label, options, tag, loadMs) {
+  const box = document.getElementById(id);
+  box.innerHTML = `<span>${id}</span><input type="text" aria-label="${label}" placeholder="Loading…" disabled><div></div>`;
+  const input = box.querySelector('input'), list = box.querySelector('div');
+  setTimeout(() => { input.disabled = false; input.placeholder = label; }, loadMs);
+  input.addEventListener('input', () => setTimeout(() => {  // suggestions arrive a bit later, like the genre search API
+    const q = input.value.trim().toLowerCase();
+    list.innerHTML = '';
+    if (!q) return;
+    for (const o of options.filter(o => o.toLowerCase().includes(q) && !state[id].includes(o)).slice(0, 8)) {  // MAX_SUGGESTIONS
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.append(o);
+      if (tag) { const s = document.createElement('span'); s.dataset.testid = 'genre-source-tag'; s.textContent = 'map'; b.append(s); }
+      b.onclick = () => { state[id].push(o); input.value = ''; list.innerHTML = ''; };
+      list.append(b);
+    }
+  }, 200));
+  input.addEventListener('keydown', e => {  // Enter picks the exact option among all of them (free text only for countries)
+    if (e.key !== 'Enter' || !input.value.trim()) return;
+    const q = input.value.trim(), exact = options.find(o => o.toLowerCase() === q.toLowerCase() && !state[id].includes(o));
+    const value = exact || (id === 'country' ? q : null);
+    if (value) { state[id].push(value); input.value = ''; list.innerHTML = ''; }
+  });
+}
+shell('country', 'Search countries', ['France', 'Germany', 'United Kingdom'], false, 300);
+// Real vocabulary (Dec 2026) has many combined formats sorted before "Vinyl", so it is not among the 8 suggestions.
+shell('format', 'Search formats', ['All Media, CD, Vinyl', 'All Media, Vinyl', 'CD', 'CD, All Media, Vinyl', 'CD, Digital, Vinyl', 'CD, Vinyl',
+  'CD, Vinyl, Cassette', 'CD, Vinyl, Digital', 'Cassette, Vinyl', 'Digital, Vinyl', 'Vinyl', 'Vinyl, CD'], false, 300);
+shell('genre', 'Search genres', ['Deep House', 'House'], true, 0);
+function renderRow() {
+  const n = state.open, t = state.tracks[n], row = document.getElementById('row');
+  row.innerHTML = `<div data-testid="track-row-${n}"><span>Track ${n + 1}</span><input placeholder="Track title"><input placeholder="https://www.youtube.com/watch?v=…"></div>`;
+  const [name, video] = row.querySelectorAll('input');
+  name.value = t.name; video.value = t.video;
+  name.oninput = () => { t.name = name.value; };
+  video.oninput = () => { t.video = video.value; };
+}
+document.querySelector('[data-testid="add-track"]').onclick = () => { state.tracks.push({ name: '', video: '' }); state.open = state.tracks.length - 1; renderRow(); };
+document.querySelector('input[type=file]').onchange = e => { state.cover = e.target.files[0]?.name; state.crop = true; };
+renderRow();
+</script>
+</body>
