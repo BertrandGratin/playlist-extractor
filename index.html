@@ -209,6 +209,7 @@
   .conf.hi { color: var(--green); }
   .conf.mid { color: var(--muted); }
   .conf.lo { color: var(--orange); }
+  .conf.ai { color: var(--orange); border: 1px solid currentColor; padding: 1px 3px; font-size: 9px; }
   .tipbox { position: fixed; z-index: 50; width: 270px; padding: 12px 14px; background: #161616; color: var(--text);
             border: 1px solid #333; border-radius: 4px; box-shadow: 0 8px 24px rgba(0,0,0,.6); font-size: 12.5px;
             line-height: 1.45; pointer-events: none; opacity: 0; transition: opacity .12s; }
@@ -581,6 +582,16 @@ const LABEL_TEXT = {
   medium: "Only one source gives this label, the others say nothing. Probably right.",
   low: "The sources credit different labels: check the other possible labels below.",
 };
+const countryName = cc => (/^[A-Z]{2}$/.test(cc || "") && regionNames ? regionNames.of(cc) : cc || "");
+/* What the AI search (Gemini + Google Search) found when the music databases fell short, with the pages it read */
+function aiMark(ai) {
+  if (!ai) return "";
+  const facts = [["Year", ai.year], ["Country", ai.country], ["Label", ai.label]].filter(f => f[1]);
+  const tip = `<div class="tip-h">AI search${ai.sure ? "" : " (unsure)"}</div><p>Used only where Discogs and MusicBrainz say nothing or disagree. Check it.</p>` +
+    `<p>${facts.map(f => `${f[0]}: ${esc(f[1])}`).join("<br>")}</p><div class="tip-l">Pages read</div><p>${ai.sources.map(x => esc(x.title || x.url)).join(", ")}</p>`;
+  const links = ai.sources.map(x => `<a href="${esc(x.url)}" target="_blank" rel="noopener" title="${esc(x.title)}">↗</a>`).join("");
+  return ` <span class="conf ai" tabindex="0" data-tip="${esc(tip)}">AI</span>${links}`;
+}
 function confMark(what, level, sources, alts, texts) {
   const c = CONF_TEXT[level] && [...CONF_TEXT[level]];
   if (c && texts?.[level]) c[3] = texts[level];
@@ -838,6 +849,7 @@ function addAlbum(e, trackIdx) {
   if (!entry.formats?.length) entry.formats = e.album_formats || [];
   entry.firstYear = entry.firstYear || e.first_year;
   entry.country = entry.country || e.release_country;
+  entry.ai = entry.ai || e.ai_facts;
   if (entry.label) addLabel(entry.label, key);
   maybeAlbumCover(!(data.thumbnails || []).length);
   entry.tracks.add(trackIdx);
@@ -853,6 +865,7 @@ function addAlbum(e, trackIdx) {
     <div class="alb-sub">
       ${esc(entry.artist || "")}<br>
       ${entry.date ? `${esc(fmtDate(entry.date))}<br>` : ""}
+      ${entry.firstYear || entry.country ? `<span title="Earliest known edition">First release: ${esc([entry.firstYear, countryName(entry.country)].filter(Boolean).join(", "))}</span>${aiMark(entry.ai)}<br>` : ""}
       ${entry.label ? `<button class="label-link jump" data-jump="${labelKey(entry.label)}" data-label="${labelKey(entry.label)}">${esc(entry.label)}</button>${confMark("labels", entry.labelConf, entry.labelSources, entry.labelAlts, LABEL_TEXT)}<br>` : ""}
       <button class="alb-link zz" data-zz="${esc(key)}" title="Copy this album for the zig-zag.fm userscript">Copy for zig-zag</button><br>
       ${entry.bandcamp ? `<a class="alb-link" href="${esc(entry.bandcamp)}" target="_blank" rel="noopener">Bandcamp ↗</a>` : ""}
@@ -872,7 +885,7 @@ function zigzagData(key) {
     source: "playlist-extractor",
     title: alb.title,
     year: alb.firstYear || (alb.date || "").slice(0, 4),
-    country: /^[A-Z]{2}$/.test(cc) && regionNames ? regionNames.of(cc) : cc,
+    country: countryName(cc),
     format: alb.formats?.[0]?.name || "",
     artist: alb.artist || "",
     label: alb.label || "",

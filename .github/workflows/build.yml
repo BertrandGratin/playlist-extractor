@@ -41,10 +41,12 @@ jobs:
         env:
           GETSONGBPM_API_KEY: ${{ secrets.GETSONGBPM_API_KEY }}
           DISCOGS_TOKEN: ${{ secrets.DISCOGS_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           [ -n "$GETSONGBPM_API_KEY" ] || echo "::warning::GETSONGBPM_API_KEY secret is missing, GetSongBPM cross-check disabled"
           [ -n "$DISCOGS_TOKEN" ] || echo "::warning::DISCOGS_TOKEN secret is missing, Discogs search disabled"
-          python -c "import os; open('_secrets.py', 'w').write(''.join('%s = %r\n' % (k, os.environ.get(k, '')) for k in ('GETSONGBPM_API_KEY', 'DISCOGS_TOKEN')))"
+          [ -n "$GEMINI_API_KEY" ] || echo "::warning::GEMINI_API_KEY secret is missing, AI search disabled"
+          python -c "import os; open('_secrets.py', 'w').write(''.join('%s = %r\n' % (k, os.environ.get(k, '')) for k in ('GETSONGBPM_API_KEY', 'DISCOGS_TOKEN', 'GEMINI_API_KEY')))"
           echo 'VERSION = "${{ inputs.version || github.ref_name }}"' > _version.py
           SEP=":"; [ "$RUNNER_OS" = "Windows" ] && SEP=";"
           pyinstaller --onefile --name Playlist-Extractor \
