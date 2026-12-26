@@ -4,3 +4,5 @@ requests>=2.31
 miniaudio>=1.59
 numpy>=1.26
 av>=12
+pystray>=0.19; sys_platform == "win32"
+pillow>=10; sys_platform == "win32"

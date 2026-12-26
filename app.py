@@ -1,4 +1,5 @@
 """Playlist Extractor: lists the title and link of every video in a YouTube playlist, with music info."""
+import os
 import re
 import socket
 import sys
@@ -222,9 +223,32 @@ def running_instance():
     return None
 
 
+def quiet_windows_app():
+    """Windows build has no console window (built with --noconsole): messages go to a log file instead."""
+    if sys.stdout is None or sys.stderr is None:
+        folder = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "Playlist-Extractor"
+        folder.mkdir(parents=True, exist_ok=True)
+        sys.stdout = sys.stderr = open(folder / "log.txt", "w", encoding="utf-8", buffering=1)
+
+
+def tray_icon(url):
+    """Icon next to the Windows clock, standing in for the console window: open the app or quit it."""
+    import pystray
+    from PIL import Image, ImageDraw
+
+    img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.rectangle((2, 2, 61, 61), fill=(108, 60, 200))  # purple tile, like the app
+    d.polygon([(22, 16), (22, 48), (48, 32)], fill=(255, 140, 0))  # orange play triangle
+    menu = pystray.Menu(pystray.MenuItem("Open Playlist Extractor", lambda: webbrowser.open(url), default=True),
+                        pystray.MenuItem("Quit", lambda icon: (icon.stop(), os._exit(0))))
+    pystray.Icon("playlist-extractor", img, f"Playlist Extractor {VERSION}", menu).run()
+
+
 if __name__ == "__main__":
+    quiet_windows_app()
     query = page_query()
-    if query and running_instance():  # already open: just show the playlist in a new tab
+    if running_instance():  # already open: show it (and the playlist asked for, if any) in a new tab
         webbrowser.open(f"http://127.0.0.1:8765/{query}")
         sys.exit(0)
     update_if_needed()
@@ -232,5 +256,13 @@ if __name__ == "__main__":
     PORT = free_port()
     threading.Timer(1.0, lambda: webbrowser.open(f"http://127.0.0.1:{PORT}/{query}")).start()
     print(f"\n  Playlist Extractor {VERSION} running at http://127.0.0.1:{PORT}")
-    print("  Keep this window open while you use the app; close it to quit.\n")
-    app.run(host="127.0.0.1", port=PORT, debug=False, threaded=True)
+    if sys.platform == "win32" and getattr(sys, "frozen", False):
+        threading.Thread(target=lambda: app.run(host="127.0.0.1", port=PORT, debug=False, threaded=True), daemon=True).start()
+        try:
+            tray_icon(f"http://127.0.0.1:{PORT}/")
+        except Exception as exc:  # no tray available: keep serving anyway
+            print(f"  (No tray icon: {exc})")
+            threading.Event().wait()
+    else:
+        print("  Keep this window open while you use the app; close it to quit.\n")
+        app.run(host="127.0.0.1", port=PORT, debug=False, threaded=True)
