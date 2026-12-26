@@ -212,25 +212,38 @@
   function panel() {
     const box = document.createElement('div');
     box.id = 'zz-panel';
-    box.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:99999;width:300px;padding:8px 12px 12px;background:#222;color:#eee;border:1px solid #a60;font:13px sans-serif';
-    box.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center"><b>Playlist Extractor</b>' +
-      '<button id="zz-min" title="Réduire / agrandir" style="background:none;border:0;color:#eee;cursor:pointer;font-size:16px">–</button></div>' +
-      '<div id="zz-body"><textarea id="zz-data" placeholder="Lien de la playlist YouTube (ou Copy for zig-zag)" rows="3" style="width:100%;box-sizing:border-box"></textarea>' +
-      '<button id="zz-go">Remplir</button><div id="zz-log" style="white-space:pre-wrap;max-height:160px;overflow:auto"></div></div>';
+    box.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:99999;width:320px;background:#111;color:#eee;border:2px solid #ff8c00;' +
+      'box-shadow:0 4px 24px rgba(0,0,0,.6);font:13px sans-serif';
+    box.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;background:#ff8c00;color:#000;padding:6px 10px;font-weight:bold">' +
+      '<span>Remplir avec Playlist Extractor</span>' +
+      '<button id="zz-min" title="Réduire / agrandir" style="background:none;border:0;color:#000;cursor:pointer;font:bold 18px sans-serif;line-height:1">–</button></div>' +
+      '<div id="zz-body" style="padding:10px"><textarea id="zz-data" placeholder="Collez ici le lien de la playlist YouTube" rows="3" ' +
+      'style="width:100%;box-sizing:border-box;background:#fff;color:#000;border:0;padding:6px;font:13px sans-serif"></textarea>' +
+      '<button id="zz-go" style="width:100%;margin-top:6px;padding:8px;background:#ff8c00;color:#000;border:0;font:bold 14px sans-serif;cursor:pointer">Remplir le formulaire</button>' +
+      '<div id="zz-log" style="white-space:pre-wrap;max-height:160px;overflow:auto;margin-top:8px"></div></div>';
     document.body.append(box);
+    const log = m => { box.querySelector('#zz-log').textContent = m; };
+    const go = box.querySelector('#zz-go');
     // Réductible, pour ne pas cacher les boutons du site ; l'état est gardé d'une page à l'autre.
     const body = box.querySelector('#zz-body'), min = box.querySelector('#zz-min');
     const setMin = m => { body.style.display = m ? 'none' : ''; min.textContent = m ? '+' : '–'; localStorage.zzMin = m ? '1' : ''; };
     setMin(localStorage.zzMin === '1');
     min.onclick = () => setMin(body.style.display !== 'none');
-    // Le site est une seule page : on montre l'encart seulement quand le formulaire "Add a release" est ouvert.
-    const sync = () => { box.style.display = document.querySelector('[data-testid="contribute-track-form"]') ? '' : 'none'; };
+    // Le site est une seule page : on montre l'encart seulement quand le formulaire "Add a release" est ouvert,
+    // et on le remet à zéro (ouvert, vide) à chaque nouveau formulaire.
+    let shownFor = null;
+    const sync = () => {
+      const f = document.querySelector('[data-testid="contribute-track-form"]');
+      box.style.display = f ? '' : 'none';
+      if (f && f !== shownFor && !go.disabled) {
+        if (shownFor) { box.querySelector('#zz-data').value = ''; log(''); setMin(false); }
+        shownFor = f;
+      }
+    };
     sync();
     setInterval(sync, 500);
     checkApp();
     setInterval(() => { if (box.style.display !== 'none') checkApp(); }, 4000);
-    const log = m => { box.querySelector('#zz-log').textContent = m; };
-    const go = box.querySelector('#zz-go');
     go.onclick = async () => {
       go.disabled = true;
       try { await run(box.querySelector('#zz-data').value, log); }
