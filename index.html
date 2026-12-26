@@ -927,6 +927,7 @@ async function enrichAll(id) {
   if (id === runId) {
     if (!artists.size) $("artists").innerHTML = `<div class="empty">No artists found.</div>`;
     if (!albums.size) $("albums").innerHTML = `<div class="empty">No albums found.</div>`;
+    if (zzId) sendToZigzag();
   }
 }
 
@@ -1003,6 +1004,7 @@ $("form").onsubmit = async e => {
     enrichAll(id);
   } catch (err) {
     $("error").textContent = err.message; $("error").style.display = "block";
+    if (zzId) { fetch(`/api/zz/${encodeURIComponent(zzId)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ error: err.message }) }).catch(() => {}); zzId = null; }
     $("results").style.display = "none";
   } finally {
     btn.disabled = false; btn.textContent = "Extract";
@@ -1166,6 +1168,26 @@ document.addEventListener("keydown", ev => {
   else return;
   ev.preventDefault(); ev.stopPropagation();
 }, true);
+
+/* ---------- Asked by the zig-zag.fm userscript: /?url=<playlist>&zz=<id> ----------
+   The page extracts the playlist as usual, then leaves the album's data with the app for the userscript to collect. */
+let zzId = null;
+function sendToZigzag() {
+  const id = zzId; zzId = null;
+  const alb = mainAlbum() || [...albums.values()].sort((a, b) => b.tracks.size - a.tracks.size)[0];
+  fetch(`/api/zz/${encodeURIComponent(id)}`, { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(alb ? zigzagData(alb.key) : { error: "No album recognised in this playlist." }) }).catch(() => {});
+  $("barLabel").textContent = alb ? `All info loaded. "${alb.title}" sent to zig-zag.fm.` : "All info loaded. No album to send to zig-zag.fm.";
+}
+{
+  const ask = new URLSearchParams(location.search);
+  if (ask.get("url") && /^[\w-]{6,64}$/.test(ask.get("zz") || "")) {
+    zzId = ask.get("zz");
+    history.replaceState(null, "", "/");
+    $("url").value = ask.get("url");
+    $("form").requestSubmit();
+  }
+}
 </script>
 </body>
 </html>

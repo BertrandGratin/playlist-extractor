@@ -10,7 +10,8 @@ const fs = require('fs');
   const b = await chromium.launch();
   const app = await b.newPage();
   const videos = ['Un', 'Deux', 'Trois'].map((n, i) => ({ name: n, title: 'A - ' + n, url: 'https://youtu.be/' + i, channel: 'A', tags: [], duration: 60 }));
-  await app.route('**/*', route => {
+  const zzPosts = [];
+  const routes = route => {
     const url = new URL(route.request().url());
     if (url.pathname === '/') return route.fulfill({ contentType: 'text/html', body: fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8') });
     if (url.pathname === '/api/playlist') return route.fulfill({ json: { title: 'Disque', count: 3, videos, hidden: 0, owner: 'A', description: '', thumbnails: [] } });
@@ -21,8 +22,10 @@ const fs = require('fs');
         release_date: '2015-01-01', first_year: '1999', release_country: 'FR', album_formats: [{ name: 'Vinyl', editions: [], sources: ['Discogs'], count: 1 }],
         album_genres: [{ name: 'House', sources: ['Deezer'] }], genres: [], ai_facts: { year: '', country: 'France', label: '', sure: true, sources: [{ title: 'discogs.com', url: 'https://example.com/x' }] }, artists: [{ name: 'A', picture: '', images: [], genres: [], descriptions: [], links: {}, audiodb_genres: [] }] } });
     }
+    if (url.pathname.startsWith('/api/zz/')) { zzPosts.push([url.pathname, route.request().postDataJSON()]); return route.fulfill({ json: { ok: true } }); }
     return route.fulfill({ json: {} });
-  });
+  };
+  await app.route('**/*', routes);
   await app.goto('http://127.0.0.1:8765/');
   await app.evaluate(() => { window.copied = null; Object.defineProperty(navigator, 'clipboard', { value: { writeText: async t => { window.copied = t; } } }); });
   await app.fill('#url', 'https://www.youtube.com/playlist?list=x');
@@ -62,30 +65,46 @@ const fs = require('fs');
   assert.doesNotMatch(r.log, /titre|année|pays|format|genres \(|pochette$/m);
   assert.match(r.log, /lien de soutien \(Bandcamp/);
 
-  // Same form, filled from a playlist link: the script asks the local app (mocked here) itself.
+  // From a playlist link. 1) The app page, opened as /?url=…&zz=<id>, extracts the playlist and hands the album to the app.
+  const app2 = await b.newPage();
+  await app2.route('**/*', routes);
+  await app2.goto('http://127.0.0.1:8765/?url=' + encodeURIComponent('https://www.youtube.com/playlist?list=x') + '&zz=abcdef12');
+  await app2.waitForFunction(() => /sent to zig-zag/.test(document.getElementById('barLabel').textContent));
+  assert.strictEqual(new URL(app2.url()).search, '');  // link params dropped from the address bar
+  assert.strictEqual(zzPosts.length, 1);
+  assert.strictEqual(zzPosts[0][0], '/api/zz/abcdef12');
+  const handed = zzPosts[0][1];
+  assert.deepStrictEqual([handed.title, handed.year, handed.country, handed.tracks.length], ['Disque', '1999', 'France', 3]);
+
+  // 2) The userscript opens that tab (app already running), waits for the album, then fills the form.
   await form.reload();
   await form.evaluate(json => {
-    const meta = JSON.parse(json);
+    let polls = 0;
+    window.opened = [];
+    window.GM_openInTab = url => window.opened.push(url);
     window.GM_xmlhttpRequest = o => setTimeout(() => {
-      const path = new URL(o.url).pathname, body = o.data && JSON.parse(o.data);
-      if (path === '/api/playlist') return o.onload({ status: 200, response: { title: 'Disque', videos: meta.videos } });
-      if (path === '/api/enrich') return o.onload({ status: 200, response: body.title === 'A - Trois' ? { found: false } : meta.enrich });
+      const path = new URL(o.url).pathname;
+      if (path === '/api/version') return o.onload({ status: 200, response: { app: 'playlist-extractor' } });
+      if (path.startsWith('/api/zz/')) return ++polls < 2 ? o.onload({ status: 202, response: { pending: true } }) : o.onload({ status: 200, response: JSON.parse(json) });
       if (path === '/api/image') return o.onload({ status: 200, response: new Blob(['x'], { type: 'image/jpeg' }) });
       o.onerror();
     }, 20);
-  }, JSON.stringify({ videos, enrich: { found: true, album: 'Disque', album_id: 1, album_artist: 'A', cover: 'https://e-cdn.dzcdn.net/c.jpg',
-    release_date: '2015-01-01', first_year: '1999', release_country: 'FR', album_formats: [{ name: 'Vinyl' }], label: 'Lbl', label_confidence: 'high',
-    bandcamp_url: 'https://a.bandcamp.com/album/disque', album_genres: [{ name: 'House' }], genres: [] } }));
+  }, JSON.stringify({ ...handed, label: 'Lbl', support: 'https://a.bandcamp.com/album/disque' }));
   await form.addScriptTag({ path: path.join(__dirname, 'zigzag-autofill.user.js') });
+  await form.waitForTimeout(300);  // the script checks that the app is running
   await form.fill('#zz-data', 'https://www.youtube.com/playlist?list=x');
   await form.click('#zz-go');
-  await form.waitForFunction(() => !document.getElementById('zz-go').disabled);
+  await form.waitForFunction(() => !document.getElementById('zz-go').disabled, null, { timeout: 15000 });
+  const opened = await form.evaluate(() => window.opened);
+  assert.strictEqual(opened.length, 1);
+  assert.match(opened[0], /^http:\/\/127\.0\.0\.1:8765\/\?url=https%3A%2F%2Fwww\.youtube\.com%2Fplaylist%3Flist%3Dx&zz=[\w-]+$/);
   const r2 = await form.evaluate(() => ({ title: document.querySelector('[placeholder="Release title"]').value,
     year: document.querySelector('[placeholder="Missing year"]').value, label: document.querySelector('[placeholder^="Search existing labels"]').value,
     support: document.querySelector('[placeholder="https://…"]').value, state: window.state, log: document.getElementById('zz-log').textContent }));
   console.log(JSON.stringify(r2, null, 1));
   assert.deepStrictEqual([r2.title, r2.year, r2.label, r2.support], ['Disque', '1999', 'Lbl', 'https://a.bandcamp.com/album/disque']);
   assert.deepStrictEqual([r2.state.country, r2.state.format, r2.state.genre, r2.state.cover], [['France'], ['Vinyl'], ['House'], 'cover.jpeg']);
+  assert.match(r2.log, /pochette : validez/);
   assert.deepStrictEqual(r2.state.tracks.map(t => [t.name, t.video]), videos.map(v => [v.name, v.url]));
   console.log('OK');
   await b.close();

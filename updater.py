@@ -40,9 +40,9 @@ def _relaunch(exe):
     # Tell PyInstaller to start from scratch in the new process.
     env = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1")
     if sys.platform == "win32":
-        subprocess.Popen([exe], env=env, creationflags=subprocess.CREATE_NEW_CONSOLE)
+        subprocess.Popen([exe, *sys.argv[1:]], env=env, creationflags=subprocess.CREATE_NEW_CONSOLE)
         sys.exit(0)
-    os.execve(exe, [exe], env)
+    os.execve(exe, [exe, *sys.argv[1:]], env)  # keeps a playlist-extractor:// link it was opened with
 
 
 def cleanup_old():
