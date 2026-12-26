@@ -65,6 +65,11 @@ const fs = require('fs');
   assert.doesNotMatch(r.log, /titre|année|pays|format|genres \(|pochette$/m);
   assert.match(r.log, /lien de soutien \(Bandcamp/);
 
+  // A new "Add a release" form gets a fresh panel (empty, unfolded).
+  await form.evaluate(() => { const f = document.querySelector('[data-testid="contribute-track-form"]'); f.replaceWith(f.cloneNode(true)); });
+  await form.waitForFunction(() => document.getElementById('zz-data').value === '' && document.getElementById('zz-log').textContent === '');
+  assert.ok(await form.isVisible('#zz-go'));
+
   // From a playlist link. 1) The app page, opened as /?url=…&zz=<id>, extracts the playlist and hands the album to the app.
   const app2 = await b.newPage();
   await app2.route('**/*', routes);
