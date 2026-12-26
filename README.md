@@ -48,10 +48,12 @@ Private or deleted videos are skipped. The playlist must be public or unlisted.
 ## Filling the zig-zag.fm "Add a release" form
 
 1. Install [Tampermonkey](https://www.tampermonkey.net) and add `zigzag/zigzag-autofill.user.js` as a new script.
-2. Here, extract the playlist, wait for "All info loaded", then click **Copy for zig-zag** on the album card.
-3. On zig-zag.fm, open "Add a release", paste into the small panel (bottom right) and click **Remplir**.
+2. Open this app on the same computer.
+3. On zig-zag.fm, open "Add a release", paste the YouTube playlist link into the small panel (bottom right) and click **Remplir**. The script asks this app to look the playlist up, then fills the form.
 
-Keep this app running (the cover is downloaded from it). The script fills title, year, country, format, genres (those that exist on the site), the tracks and the cover; it types the artist and label names so you pick the right entry; you still frame the cover, confirm duplicate warnings and add the support link. It never submits: check it, then publish yourself.
+Or, here, extract the playlist, wait for "All info loaded", click **Copy for zig-zag** on the album card and paste that into the panel instead of the link (useful when a playlist holds several albums).
+
+Keep this app running (the cover is downloaded from it). The script fills title, year, country, format, genres (those that exist on the site), the tracks, the cover and the Bandcamp page as support link; it types the artist and label names so you pick the right entry; you still frame the cover and confirm duplicate warnings. It never submits: check it, then publish yourself.
 
 `node zigzag/test.js` runs it on `zigzag/mock-form.html`, a mock built from the real form's code.
 

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         zig-zag.fm : remplissage depuis Playlist Extractor
-// @version      0.5.0
-// @description  Remplit le formulaire "Add a release" depuis Playlist Extractor. Ne publie rien.
+// @version      0.6.0
+// @description  Remplit le formulaire "Add a release" depuis un lien de playlist YouTube, avec Playlist Extractor ouvert sur le PC. Ne publie rien.
 // @match        https://zig-zag.fm/*
 // @match        https://www.zig-zag.fm/*
 // @grant        GM_xmlhttpRequest
@@ -124,7 +124,9 @@
       text('https://www.youtube.com', track.video, `vidéo piste ${n + 1} (${track.title})`, row);
     }
     if (data.tracks.length) check.push('pistes : confirmez les doublons si le site en signale');
-    missing.push('lien de soutien (Bandcamp, site, Discogs…)');
+    const support = byPlaceholder('https://…', form().querySelector('[data-testid="contribute-support-section"]') || undefined);
+    if (support && data.support) { setValue(support, data.support); check.push('lien de soutien : page Bandcamp trouvée, vérifiez-la'); }
+    else missing.push('lien de soutien (Bandcamp, site, Discogs…)');
 
     // En dernier : la pochette ouvre une fenêtre de cadrage à valider.
     const fileInput = [...form().querySelectorAll('input[type="file"]')].find(own);
@@ -141,6 +143,58 @@
     return { missing, check };
   }
 
+  // ---------- Depuis un lien de playlist YouTube : Playlist Extractor (ouvert sur ce PC) fait les recherches ----------
+  const APP = 'http://127.0.0.1:8765';
+  const call = (path, body) => new Promise((ok, ko) => GM_xmlhttpRequest({
+    method: body ? 'POST' : 'GET', url: APP + path, headers: { 'Content-Type': 'application/json' },
+    data: body && JSON.stringify(body), responseType: 'json', timeout: 120000,
+    onload: r => { const j = typeof r.response === 'string' ? JSON.parse(r.response) : r.response; r.status === 200 ? ok(j) : ko(new Error(j?.error || `erreur ${r.status}`)); },
+    onerror: () => ko(new Error('Playlist Extractor ne répond pas : lancez l\'appli sur ce PC, puis réessayez.')),
+    ontimeout: () => ko(new Error('Playlist Extractor met trop de temps à répondre.')),
+  }));
+  const regionNames = new Intl.DisplayNames(['en'], { type: 'region' });
+
+  // Même choix que l'appli : l'album le plus représenté dans la playlist, tous les morceaux de la playlist en pistes.
+  async function fromPlaylist(url, log) {
+    log('Lecture de la playlist par Playlist Extractor…');
+    const pl = await call('/api/playlist', { url });
+    const metas = new Array(pl.videos.length);
+    let next = 0, done = 0;
+    const worker = async () => {
+      while (next < pl.videos.length) {
+        const i = next++, v = pl.videos[i];
+        try { metas[i] = await call('/api/enrich', { title: v.title, channel: v.channel, url: v.url, playlist: pl.title }); }
+        catch { metas[i] = { found: false }; }
+        log(`Recherche des infos : ${++done} / ${pl.videos.length} morceaux…`);
+      }
+    };
+    await Promise.all([1, 2, 3, 4].map(worker));
+    const found = metas.filter(m => m?.found && m.album);
+    if (!found.length) throw new Error('Aucun album reconnu dans cette playlist.');
+    const key = m => m.album_id || `${m.album_artist}|${m.album}`;
+    const count = new Map();
+    for (const m of found) count.set(key(m), (count.get(key(m)) || 0) + 1);
+    const best = [...count].sort((a, b) => b[1] - a[1])[0][0];
+    const album = found.filter(m => key(m) === best);
+    const rank = c => ({ high: 3, medium: 2, low: 1 })[c] || 0;
+    const labelOf = [...album].filter(m => m.label).sort((a, b) => rank(b.label_confidence) - rank(a.label_confidence) || (b.label_score || 0) - (a.label_score || 0))[0];
+    const first = album[0], any = f => album.map(f).find(Boolean) || '';
+    const cc = any(m => m.release_country);
+    return {
+      source: 'playlist-extractor',
+      title: first.album,
+      year: any(m => m.first_year) || (any(m => m.release_date) || '').slice(0, 4),
+      country: /^[A-Z]{2}$/.test(cc) ? regionNames.of(cc) : cc,
+      format: any(m => m.album_formats?.[0]?.name),
+      artist: first.album_artist || '',
+      label: labelOf?.label || '',
+      support: any(m => m.bandcamp_url),
+      cover: first.cover ? `${APP}/api/image?url=${encodeURIComponent(first.cover)}` : '',
+      genres: [...new Set([...album.flatMap(m => m.album_genres || []), ...found.flatMap(m => m.genres || [])].map(g => g.name))],
+      tracks: pl.videos.map(v => ({ title: v.name || v.title, video: v.url })),
+    };
+  }
+
   // ---------- Pochette et panneau ----------
   function getCover(url) {
     if (!/^http:\/\/127\.0\.0\.1:\d+\//.test(url)) return Promise.resolve(null);
@@ -151,9 +205,11 @@
   }
 
   async function run(input, log) {
-    const data = readData(input);
-    if (!data) return log('Collez les données copiées avec "Copy for zig-zag".');
+    const text = input.trim();
+    const isLink = /^https?:\/\/(www\.|m\.|music\.)?(youtube\.com|youtu\.be)\//.test(text);
+    if (!isLink && !readData(text)) return log('Collez un lien de playlist YouTube, ou les données copiées avec "Copy for zig-zag".');
     if (!byPlaceholder('Release title')) return log('Ouvrez d\'abord le formulaire "Add a release".');
+    const data = isLink ? readData(JSON.stringify(await fromPlaylist(text, log))) : readData(text);
     log('Remplissage…');
     const { missing, check } = await fill(data, await getCover(data.cover));
     log([check.length && `À vérifier :\n- ${check.join('\n- ')}`, missing.length && `À compléter à la main :\n- ${missing.join('\n- ')}`,
@@ -164,7 +220,7 @@
     const box = document.createElement('div');
     box.id = 'zz-panel';
     box.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:99999;width:300px;padding:12px;background:#222;color:#eee;border:1px solid #a60;font:13px sans-serif';
-    box.innerHTML = '<textarea id="zz-data" placeholder="Collez ici (Copy for zig-zag)" rows="3" style="width:100%;box-sizing:border-box"></textarea>' +
+    box.innerHTML = '<textarea id="zz-data" placeholder="Lien de la playlist YouTube (ou Copy for zig-zag)" rows="3" style="width:100%;box-sizing:border-box"></textarea>' +
       '<button id="zz-go">Remplir</button><div id="zz-log" style="white-space:pre-wrap;max-height:200px;overflow:auto"></div>';
     document.body.append(box);
     const log = m => { box.querySelector('#zz-log').textContent = m; };

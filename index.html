@@ -876,6 +876,7 @@ function zigzagData(key) {
     format: alb.formats?.[0]?.name || "",
     artist: alb.artist || "",
     label: alb.label || "",
+    support: alb.bandcamp || "",
     cover: alb.cover ? location.origin + dl(alb.cover, `${alb.artist} - ${alb.title}`) : "",
     genres: [...new Set([...alb.genres, ...videos.flatMap(v => v.meta?.genres || [])].map(g => g.name))],
     tracks: videos.map(v => ({ title: v.name || v.title, video: v.url })),

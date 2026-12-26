@@ -54,6 +54,33 @@ const fs = require('fs');
   assert.match(r.log, /validez le cadrage/);
   assert.match(r.log, /label \(inconnu\)/);
   assert.doesNotMatch(r.log, /titre|année|pays|format|genres \(|pochette$/m);
+  assert.match(r.log, /lien de soutien \(Bandcamp/);
+
+  // Same form, filled from a playlist link: the script asks the local app (mocked here) itself.
+  await form.reload();
+  await form.evaluate(json => {
+    const meta = JSON.parse(json);
+    window.GM_xmlhttpRequest = o => setTimeout(() => {
+      const path = new URL(o.url).pathname, body = o.data && JSON.parse(o.data);
+      if (path === '/api/playlist') return o.onload({ status: 200, response: { title: 'Disque', videos: meta.videos } });
+      if (path === '/api/enrich') return o.onload({ status: 200, response: body.title === 'A - Trois' ? { found: false } : meta.enrich });
+      if (path === '/api/image') return o.onload({ status: 200, response: new Blob(['x'], { type: 'image/jpeg' }) });
+      o.onerror();
+    }, 20);
+  }, JSON.stringify({ videos, enrich: { found: true, album: 'Disque', album_id: 1, album_artist: 'A', cover: 'https://e-cdn.dzcdn.net/c.jpg',
+    release_date: '2015-01-01', first_year: '1999', release_country: 'FR', album_formats: [{ name: 'Vinyl' }], label: 'Lbl', label_confidence: 'high',
+    bandcamp_url: 'https://a.bandcamp.com/album/disque', album_genres: [{ name: 'House' }], genres: [] } }));
+  await form.addScriptTag({ path: path.join(__dirname, 'zigzag-autofill.user.js') });
+  await form.fill('#zz-data', 'https://www.youtube.com/playlist?list=x');
+  await form.click('#zz-go');
+  await form.waitForFunction(() => !document.getElementById('zz-go').disabled);
+  const r2 = await form.evaluate(() => ({ title: document.querySelector('[placeholder="Release title"]').value,
+    year: document.querySelector('[placeholder="Missing year"]').value, label: document.querySelector('[placeholder^="Search existing labels"]').value,
+    support: document.querySelector('[placeholder="https://…"]').value, state: window.state, log: document.getElementById('zz-log').textContent }));
+  console.log(JSON.stringify(r2, null, 1));
+  assert.deepStrictEqual([r2.title, r2.year, r2.label, r2.support], ['Disque', '1999', 'Lbl', 'https://a.bandcamp.com/album/disque']);
+  assert.deepStrictEqual([r2.state.country, r2.state.format, r2.state.genre, r2.state.cover], [['France'], ['Vinyl'], ['House'], 'cover.jpeg']);
+  assert.deepStrictEqual(r2.state.tracks.map(t => [t.name, t.video]), videos.map(v => [v.name, v.url]));
   console.log('OK');
   await b.close();
 })().catch(e => { console.error(e); process.exit(1); });
