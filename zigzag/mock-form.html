@@ -25,7 +25,7 @@ function shell(id, label, options, tag, loadMs) {
     const q = input.value.trim().toLowerCase();
     list.innerHTML = '';
     if (!q) return;
-    for (const o of options.filter(o => o.toLowerCase().includes(q) && !state[id].includes(o))) {
+    for (const o of options.filter(o => o.toLowerCase().includes(q) && !state[id].includes(o)).slice(0, 8)) {  // MAX_SUGGESTIONS
       const b = document.createElement('button');
       b.type = 'button';
       b.append(o);
@@ -34,9 +34,17 @@ function shell(id, label, options, tag, loadMs) {
       list.append(b);
     }
   }, 200));
+  input.addEventListener('keydown', e => {  // Enter picks the exact option among all of them (free text only for countries)
+    if (e.key !== 'Enter' || !input.value.trim()) return;
+    const q = input.value.trim(), exact = options.find(o => o.toLowerCase() === q.toLowerCase() && !state[id].includes(o));
+    const value = exact || (id === 'country' ? q : null);
+    if (value) { state[id].push(value); input.value = ''; list.innerHTML = ''; }
+  });
 }
 shell('country', 'Search countries', ['France', 'Germany', 'United Kingdom'], false, 300);
-shell('format', 'Search formats', ['CD', 'Vinyl'], false, 300);
+// Real vocabulary (Dec 2026) has many combined formats sorted before "Vinyl", so it is not among the 8 suggestions.
+shell('format', 'Search formats', ['All Media, CD, Vinyl', 'All Media, Vinyl', 'CD', 'CD, All Media, Vinyl', 'CD, Digital, Vinyl', 'CD, Vinyl',
+  'CD, Vinyl, Cassette', 'CD, Vinyl, Digital', 'Cassette, Vinyl', 'Digital, Vinyl', 'Vinyl', 'Vinyl, CD'], false, 300);
 shell('genre', 'Search genres', ['Deep House', 'House'], true, 0);
 function renderRow() {
   const n = state.open, t = state.tracks[n], row = document.getElementById('row');

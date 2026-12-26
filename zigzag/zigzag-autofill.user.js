@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         zig-zag.fm : remplissage depuis Playlist Extractor
-// @version      0.4.0
+// @version      0.5.0
 // @description  Remplit le formulaire "Add a release" depuis Playlist Extractor. Ne publie rien.
 // @match        https://zig-zag.fm/*
 // @match        https://www.zig-zag.fm/*
@@ -11,6 +11,8 @@
   'use strict';
 
   const COUNTRIES = { US: 'United States', UK: 'United Kingdom' };
+  // Formats de Playlist Extractor absents tels quels de la liste du site (la casse, elle, n'importe pas).
+  const FORMATS = { '8-Track': '8-Track Cartridge', SACD: 'CD' };
   const norm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
@@ -19,7 +21,7 @@
     let d;
     try { d = JSON.parse(text); } catch { return null; }
     if (d?.source !== 'playlist-extractor' || !Array.isArray(d.tracks) || !Array.isArray(d.genres)) return null;
-    return { ...d, country: COUNTRIES[d.country] || d.country };
+    return { ...d, country: COUNTRIES[d.country] || d.country, format: FORMATS[d.format] || d.format };
   }
 
   // ---------- Remplissage de la page ----------
@@ -55,21 +57,37 @@
     .map(n => n.textContent).join('').trim();
 
   // Tape dans un champ de recherche puis clique la suggestion au libellé exact, parmi les boutons du champ.
+  // Le site n'affiche que 8 suggestions ("Vinyl" passe après "CD, Vinyl"…) : pour les formats et genres,
+  // Entrée choisit le libellé exact parmi toute la liste. Pas pour les pays, où Entrée accepte n'importe quel texte.
+  const pressEnter = input => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true, cancelable: true }));
+
   async function pick(label, wanted) {
     if (!wanted) return false;
     const input = await searchInput(label);
     if (!input) return false;
     input.focus();
     setValue(input, wanted);
-    const option = await waitFor(() => [...input.parentElement.querySelectorAll('button')]
-      .find(b => visible(b) && !b.disabled && norm(optionText(b)) === norm(wanted)), 5000);
+    const useEnter = label !== 'Search countries';
+    const option = await waitFor(() => {
+      if (useEnter) { pressEnter(input); if (input.value === '') return 'enter'; }
+      return [...input.parentElement.querySelectorAll('button')]
+        .find(b => visible(b) && !b.disabled && norm(optionText(b)) === norm(wanted));
+    }, 5000);
+    if (option === 'enter') { await sleep(150); return true; }
     if (option) { option.click(); await sleep(150); return true; }
+    // Pas de libellé exact : on note ce que le site propose pour un début du mot, pour savoir quoi faire correspondre.
+    setValue(input, wanted.slice(0, 3));
+    await sleep(800);
+    seen[label] = [...input.parentElement.querySelectorAll('button')].filter(visible).map(optionText)
+      .filter(t => t && !/^Use “/.test(t));
     setValue(input, '');
     return false;
   }
+  let seen = {};
 
   async function fill(data, coverBlob) {
     const missing = [], check = [];
+    seen = {};
     const text = (ph, value, label, root) => {
       const input = byPlaceholder(ph, root);
       if (input && value) setValue(input, value); else missing.push(label);
@@ -118,6 +136,8 @@
       fileInput.dispatchEvent(new Event('change', { bubbles: true }));
       check.push('pochette : validez le cadrage');
     } else missing.push('pochette');
+    for (const [label, opts] of Object.entries(seen))
+      if (opts.length) check.push(`${label.replace('Search ', '')} proposés par le site : ${opts.join(', ')}`);
     return { missing, check };
   }
 
