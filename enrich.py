@@ -885,6 +885,18 @@ def album_label(deezer_label, yt, rgid, artist="", title=""):
     return resolve_label(votes)
 
 
+def first_release(rgid, artist="", title=""):
+    """Year and country of the album's earliest known edition (Discogs first, else MusicBrainz)."""
+    for editions, date_key in ((_discogs_versions(rgid, artist, title), "released"),
+                               (_mb_releases(rgid) if rgid else (), "date")):
+        dated = sorted((str(e.get(date_key))[:4], e.get("country") or "") for e in editions
+                       if str(e.get(date_key) or "")[:4].isdigit() and str(e.get(date_key))[:4] != "0000")
+        if dated:
+            year = dated[0][0]
+            return {"first_year": year, "release_country": next((c for y, c in dated if y == year and c), "")}
+    return {"first_year": "", "release_country": ""}
+
+
 @lru_cache(maxsize=512)
 def album_formats(rgid, bandcamp_url=None, deezer_date=None, artist="", title=""):
     """Every format the album was released in (vinyl, CD, cassette, digital…), from its MusicBrainz editions, its
@@ -1173,6 +1185,7 @@ def enrich(title, channel="", video_url="", playlist=""):
         "artists": artist_details,
         "deezer_url": track.get("link"),
         "album_formats": formats,
+        **first_release(rgid, album_artist, alb_info.get("title") or ""),
         "bandcamp_url": bandcamp_url,
         **track_audio_features(track["id"], video_url, main, track.get("title") or track_guess),
     }

@@ -140,6 +140,7 @@
   .links a:hover { color: var(--magenta); }
   .alb-link { color: var(--muted); font-size: 12px; font-family: var(--sans); }
   .alb-link:hover { color: var(--magenta); }
+  button.zz { background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; }
   .strip { grid-column: 1 / -1; display: flex; gap: 4px; overflow-x: auto; padding-bottom: 2px; }
   .strip .shot { position: relative; flex: none; }
   .strip img { width: 84px; height: 84px; object-fit: cover; cursor: pointer; display: block; outline: 2px solid transparent;
@@ -835,6 +836,8 @@ function addAlbum(e, trackIdx) {
     Object.assign(entry, { label: e.label, labelConf: e.label_confidence, labelSources: e.label_sources, labelAlts: e.label_alternatives, labelScore: e.label_score });
   }
   if (!entry.formats?.length) entry.formats = e.album_formats || [];
+  entry.firstYear = entry.firstYear || e.first_year;
+  entry.country = entry.country || e.release_country;
   if (entry.label) addLabel(entry.label, key);
   maybeAlbumCover(!(data.thumbnails || []).length);
   entry.tracks.add(trackIdx);
@@ -851,11 +854,30 @@ function addAlbum(e, trackIdx) {
       ${esc(entry.artist || "")}<br>
       ${entry.date ? `${esc(fmtDate(entry.date))}<br>` : ""}
       ${entry.label ? `<button class="label-link jump" data-jump="${labelKey(entry.label)}" data-label="${labelKey(entry.label)}">${esc(entry.label)}</button>${confMark("labels", entry.labelConf, entry.labelSources, entry.labelAlts, LABEL_TEXT)}<br>` : ""}
+      <button class="alb-link zz" data-zz="${esc(key)}" title="Copy this album for the zig-zag.fm userscript">Copy for zig-zag</button><br>
       ${entry.bandcamp ? `<a class="alb-link" href="${esc(entry.bandcamp)}" target="_blank" rel="noopener">Bandcamp ↗</a>` : ""}
     </div>
     ${entry.formats.length ? `<div class="chips fmts">${fmtChips(entry.formats)}</div>` : ""}
     ${entry.genres.length ? `<div class="chips">${entry.genres.map(g =>
       `<span class="chip" title="Source: ${esc(g.sources.join(", "))}">${esc(g.name)}</span>`).join("")}</div>` : ""}`;
+}
+
+/* ---------- zig-zag.fm export (pasted into zigzag/zigzag-autofill.user.js) ---------- */
+function zigzagData(key) {
+  const alb = albums.get(key), idx = new Set(alb.tracks);
+  if (mainAlbum() === alb) data.videos.forEach((v, i) => { if (v.meta && !v.meta.found) idx.add(i); });  // unrecognised tracks of an album playlist
+  const videos = [...idx].sort((a, b) => a - b).map(i => data.videos[i]);
+  const cc = alb.country || "";
+  return {
+    source: "playlist-extractor",
+    title: alb.title,
+    year: alb.firstYear || (alb.date || "").slice(0, 4),
+    country: /^[A-Z]{2}$/.test(cc) && regionNames ? regionNames.of(cc) : cc,
+    format: alb.formats?.[0]?.name || "",
+    cover: alb.cover ? location.origin + dl(alb.cover, `${alb.artist} - ${alb.title}`) : "",
+    genres: [...new Set([...alb.genres, ...videos.flatMap(v => v.meta?.genres || [])].map(g => g.name))],
+    tracks: videos.map(v => ({ title: v.name || v.title, video: v.url })),
+  };
 }
 
 /* ---------- Progressive loading ---------- */
@@ -899,6 +921,12 @@ $("results").addEventListener("click", e => {
     copy(c.dataset.copyText ?? data.videos[c.dataset.i][c.dataset.copy]);
     c.classList.add("done"); c.innerHTML = CHECK;
     setTimeout(() => { c.classList.remove("done"); c.innerHTML = icon; }, 1500);
+    return;
+  }
+  const z = e.target.closest("[data-zz]");
+  if (z) {
+    copy(JSON.stringify(zigzagData(z.dataset.zz)));
+    if (data.videos.some(v => !v.meta)) alert("Some tracks are still loading: copy again once all info is loaded.");
     return;
   }
   const j = e.target.closest("[data-jump]");
