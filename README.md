@@ -48,7 +48,7 @@ Private or deleted videos are skipped. The playlist must be public or unlisted.
 ## Filling the zig-zag.fm "Add a release" form
 
 1. Install [Tampermonkey](https://www.tampermonkey.net) and add `zigzag/zigzag-autofill.user.js` as a new script.
-2. On zig-zag.fm, open "Add a release", paste the YouTube playlist link into the small panel (bottom right) and click **Remplir**.
+2. On zig-zag.fm, open "Add a release", paste the YouTube playlist link into the small panel (bottom right) and click **Fill the form**.
 3. The playlist opens in this app, in a new tab, where you can follow the lookup; once it is done, the form fills itself. If the app isn't running, Windows starts it (the browser asks first; the app must have been launched once before). On a Mac, start the app first.
 
 Or, here, extract the playlist, wait for "All info loaded", click **Copy for zig-zag** on the album card and paste that into the panel instead of the link (useful when a playlist holds several albums).

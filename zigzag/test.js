@@ -60,10 +60,10 @@ const fs = require('fs');
   assert.deepStrictEqual([r.state.country, r.state.format, r.state.genre], [['France'], ['Vinyl'], ['House']]);
   assert.strictEqual(r.state.cover, 'cover.png');
   assert.deepStrictEqual(r.state.tracks.map(t => [t.name, t.video]), videos.map(v => [v.name, v.url]));
-  assert.match(r.log, /validez le cadrage/);
-  assert.match(r.log, /label \(inconnu\)/);
-  assert.doesNotMatch(r.log, /titre|année|pays|format|genres \(|pochette$/m);
-  assert.match(r.log, /lien de soutien \(Bandcamp/);
+  assert.match(r.log, /confirm the framing/);
+  assert.match(r.log, /label \(unknown\)/);
+  assert.doesNotMatch(r.log, /^- (title|year|country|format|genres \(|cover$)/m);
+  assert.match(r.log, /support link \(Bandcamp/);
 
   // A new "Add a release" form gets a fresh panel (empty, unfolded).
   await form.evaluate(() => { const f = document.querySelector('[data-testid="contribute-track-form"]'); f.replaceWith(f.cloneNode(true)); });
@@ -109,7 +109,7 @@ const fs = require('fs');
   console.log(JSON.stringify(r2, null, 1));
   assert.deepStrictEqual([r2.title, r2.year, r2.label, r2.support], ['Disque', '1999', 'Lbl', 'https://a.bandcamp.com/album/disque']);
   assert.deepStrictEqual([r2.state.country, r2.state.format, r2.state.genre, r2.state.cover], [['France'], ['Vinyl'], ['House'], 'cover.jpeg']);
-  assert.match(r2.log, /pochette : validez/);
+  assert.match(r2.log, /cover: confirm/);
   assert.deepStrictEqual(r2.state.tracks.map(t => [t.name, t.video]), videos.map(v => [v.name, v.url]));
   console.log('OK');
   await b.close();
