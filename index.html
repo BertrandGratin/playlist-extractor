@@ -582,7 +582,7 @@ const LABEL_TEXT = {
   medium: "Only one source gives this label, the others say nothing. Probably right.",
   low: "The sources credit different labels: check the other possible labels below.",
 };
-const countryName = cc => (/^[A-Z]{2}$/.test(cc || "") && regionNames ? regionNames.of(cc) : cc || "");
+const regionName = cc => (/^[A-Z]{2}$/.test(cc || "") && regionNames ? regionNames.of(cc) : cc || "");
 /* What the AI search (Gemini + Google Search) found when the music databases fell short, with the pages it read */
 function aiMark(ai) {
   if (!ai) return "";
@@ -865,7 +865,7 @@ function addAlbum(e, trackIdx) {
     <div class="alb-sub">
       ${esc(entry.artist || "")}<br>
       ${entry.date ? `${esc(fmtDate(entry.date))}<br>` : ""}
-      ${entry.firstYear || entry.country ? `<span title="Earliest known edition">First release: ${esc([entry.firstYear, countryName(entry.country)].filter(Boolean).join(", "))}</span>${aiMark(entry.ai)}<br>` : ""}
+      ${entry.firstYear || entry.country ? `<span title="Earliest known edition">First release: ${esc([entry.firstYear, regionName(entry.country)].filter(Boolean).join(", "))}</span>${aiMark(entry.ai)}<br>` : ""}
       ${entry.label ? `<button class="label-link jump" data-jump="${labelKey(entry.label)}" data-label="${labelKey(entry.label)}">${esc(entry.label)}</button>${confMark("labels", entry.labelConf, entry.labelSources, entry.labelAlts, LABEL_TEXT)}<br>` : ""}
       <button class="alb-link zz" data-zz="${esc(key)}" title="Copy this album for the zig-zag.fm userscript">Copy for zig-zag</button><br>
       ${entry.bandcamp ? `<a class="alb-link" href="${esc(entry.bandcamp)}" target="_blank" rel="noopener">Bandcamp ↗</a>` : ""}
@@ -885,7 +885,7 @@ function zigzagData(key) {
     source: "playlist-extractor",
     title: alb.title,
     year: alb.firstYear || (alb.date || "").slice(0, 4),
-    country: countryName(cc),
+    country: regionName(cc),
     format: alb.formats?.[0]?.name || "",
     artist: alb.artist || "",
     label: alb.label || "",

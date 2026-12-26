@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         zig-zag.fm : remplissage depuis Playlist Extractor
-// @version      0.6.0
+// @version      0.7.0
 // @description  Remplit le formulaire "Add a release" depuis un lien de playlist YouTube, avec Playlist Extractor ouvert sur le PC. Ne publie rien.
 // @match        https://zig-zag.fm/*
 // @match        https://www.zig-zag.fm/*
@@ -223,6 +223,10 @@
     box.innerHTML = '<textarea id="zz-data" placeholder="Lien de la playlist YouTube (ou Copy for zig-zag)" rows="3" style="width:100%;box-sizing:border-box"></textarea>' +
       '<button id="zz-go">Remplir</button><div id="zz-log" style="white-space:pre-wrap;max-height:200px;overflow:auto"></div>';
     document.body.append(box);
+    // Le site est une seule page : on montre l'encart seulement quand le formulaire "Add a release" est ouvert.
+    const sync = () => { box.style.display = document.querySelector('[data-testid="contribute-track-form"]') ? '' : 'none'; };
+    sync();
+    setInterval(sync, 500);
     const log = m => { box.querySelector('#zz-log').textContent = m; };
     const go = box.querySelector('#zz-go');
     go.onclick = async () => {

@@ -19,7 +19,7 @@ const fs = require('fs');
       if (t === 'A - Trois') return route.fulfill({ json: { found: false } });  // unrecognised track must be kept
       return route.fulfill({ json: { found: true, track: t, album: 'Disque', album_id: 1, album_artist: 'A', cover: 'https://e-cdn.dzcdn.net/c.jpg',
         release_date: '2015-01-01', first_year: '1999', release_country: 'FR', album_formats: [{ name: 'Vinyl', editions: [], sources: ['Discogs'], count: 1 }],
-        album_genres: [{ name: 'House', sources: ['Deezer'] }], genres: [], artists: [{ name: 'A', picture: '', images: [], genres: [], descriptions: [], links: {}, audiodb_genres: [] }] } });
+        album_genres: [{ name: 'House', sources: ['Deezer'] }], genres: [], ai_facts: { year: '', country: 'France', label: '', sure: true, sources: [{ title: 'discogs.com', url: 'https://example.com/x' }] }, artists: [{ name: 'A', picture: '', images: [], genres: [], descriptions: [], links: {}, audiodb_genres: [] }] } });
     }
     return route.fulfill({ json: {} });
   });
@@ -28,6 +28,8 @@ const fs = require('fs');
   await app.fill('#url', 'https://www.youtube.com/playlist?list=x');
   await app.press('#url', 'Enter');
   await app.waitForFunction(() => document.getElementById('barLabel').textContent === 'All info loaded.');
+  assert.match(await app.textContent('.alb-sub'), /First release: 1999, France/);
+  assert.strictEqual(await app.locator('.alb-sub .conf.ai').count(), 1);  // AI mark with its pages
   await app.click('[data-zz]');
   const copied = await app.evaluate(() => window.copied);
   const data = JSON.parse(copied);
@@ -38,8 +40,12 @@ const fs = require('fs');
 
   const form = await b.newPage();
   await form.goto('file://' + path.join(__dirname, 'mock-form.html'));
+  await form.evaluate(() => { const f = document.querySelector('[data-testid="contribute-track-form"]'); window.formEl = f; f.remove(); });
   await form.evaluate(() => { window.GM_xmlhttpRequest = o => o.onload({ status: 200, response: new Blob(['x'], { type: 'image/png' }) }); });
   await form.addScriptTag({ path: path.join(__dirname, 'zigzag-autofill.user.js') });
+  assert.strictEqual(await form.isVisible('#zz-panel'), false);  // hidden away from the form
+  await form.evaluate(() => document.body.append(window.formEl));
+  await form.waitForSelector('#zz-panel', { state: 'visible' });
   await form.fill('#zz-data', copied);
   await form.click('#zz-go');
   await form.waitForFunction(() => !document.getElementById('zz-go').disabled);
