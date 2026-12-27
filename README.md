@@ -51,6 +51,8 @@ Private or deleted videos are skipped. The playlist must be public or unlisted.
 2. On zig-zag.fm, open "Add a release", paste the YouTube playlist link into the small panel (bottom right) and click **Fill the form**.
 3. The playlist opens in this app, in a new tab, where you can follow the lookup; once it is done, the form fills itself. If the app isn't running, Windows starts it (the browser asks first; the app must have been launched once before). On a Mac, start the app first.
 
+When editing a release already in the catalogue ("Modify release"), the panel leaves it alone unless you tick **Add the playlist's tracks to this existing release**: it then adds the tracks the release doesn't have yet and fills empty video links, without touching anything else.
+
 Or, here, extract the playlist, wait for "All info loaded", click **Copy for zig-zag** on the album card and paste that into the panel instead of the link (useful when a playlist holds several albums).
 
 Keep this app running (the cover is downloaded from it). The script fills title, year, country, format, genres (those that exist on the site), the tracks, the cover and the Bandcamp page as support link; it types the artist and label names so you pick the right entry; you still frame the cover and confirm duplicate warnings. It never submits: check it, then publish yourself.

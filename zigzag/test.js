@@ -111,6 +111,25 @@ const fs = require('fs');
   assert.deepStrictEqual([r2.state.country, r2.state.format, r2.state.genre, r2.state.cover], [['France'], ['Vinyl'], ['House'], 'cover.jpeg']);
   assert.match(r2.log, /cover: confirm/);
   assert.deepStrictEqual(r2.state.tracks.map(t => [t.name, t.video]), videos.map(v => [v.name, v.url]));
+  // 3) "Modify release" on a release already in the catalogue: nothing unless the box is ticked, then tracks only.
+  await form.goto('file://' + path.join(__dirname, 'mock-form.html') + '?edit');
+  await form.evaluate(() => { window.GM_xmlhttpRequest = o => o.onerror(); window.GM_openInTab = () => {}; });
+  await form.addScriptTag({ path: path.join(__dirname, 'zigzag-autofill.user.js') });
+  await form.waitForSelector('#zz-edit', { state: 'visible' });
+  assert.strictEqual(await form.isChecked('#zz-tracks'), false);
+  await form.fill('#zz-data', copied);
+  await form.click('#zz-go');
+  await form.waitForFunction(() => /already in the catalogue/.test(document.getElementById('zz-log').textContent));
+  assert.strictEqual(await form.evaluate(() => window.state.tracks.length), 2);
+  await form.check('#zz-tracks');
+  await form.click('#zz-go');
+  await form.waitForFunction(() => /tracks: \d+ added/.test(document.getElementById('zz-log').textContent));
+  const r3 = await form.evaluate(() => ({ state: window.state, title: document.querySelector('[placeholder="Release title"]').value, log: document.getElementById('zz-log').textContent }));
+  console.log(JSON.stringify(r3.state.tracks), r3.log);
+  assert.deepStrictEqual(r3.state.tracks.map(t => [t.name, t.video]), [['Un', 'https://youtu.be/0'], ['Deux', 'https://youtu.be/1'], ['Trois', 'https://youtu.be/2']]);
+  assert.strictEqual(r3.title, '');  // release details untouched
+  assert.deepStrictEqual([r3.state.country, r3.state.genre, r3.state.cover], [[], [], undefined]);
+  assert.match(r3.log, /1 added, 1 video link filled, 1 already/);
   console.log('OK');
   await b.close();
 })().catch(e => { console.error(e); process.exit(1); });
