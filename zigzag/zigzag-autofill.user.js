@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         zig-zag.fm : remplissage depuis Playlist Extractor
-// @version      1.0.0
+// @version      1.1.0
 // @description  Fills the "Add a release" form from a YouTube playlist link, looked up by Playlist Extractor (started if needed on Windows). Never submits.
 // @match        https://zig-zag.fm/*
 // @match        https://www.zig-zag.fm/*
@@ -144,6 +144,49 @@
     return { missing, check };
   }
 
+  // ---------- Editing a release already in the catalogue ("Modify release") ----------
+  // Only the tracks, and only when the box is ticked: adds the playlist's tracks the release doesn't have yet and
+  // fills empty video links. Release details and existing tracks are never changed.
+  const isEditing = () => !!document.querySelector('[data-testid="modify-release-note"]');
+  const videoId = u => (String(u || '').match(/(?:[?&]v=|youtu\.be\/|shorts\/|embed\/)([\w-]{11})/) || [])[1] || '';
+
+  async function openTrack(i) {
+    form().querySelector(`[data-testid="track-tab-${i}"]`)?.click();
+    return waitFor(() => form().querySelector(`[data-testid="track-row-${i}"]`), 3000);
+  }
+
+  async function fillExistingTracks(data) {
+    const missing = [], check = [], existing = [];
+    const count = form().querySelectorAll('[data-testid^="track-tab-"]:not([data-testid^="track-tab-grip"])').length || 1;
+    for (let i = 0; i < count; i++) {
+      const row = await openTrack(i);
+      if (row) existing.push({ i, title: byPlaceholder('Track title', row)?.value || '', video: byPlaceholder('https://www.youtube.com', row)?.value || '' });
+    }
+    let added = 0, linked = 0, already = 0, n = existing.length;
+    for (const t of data.tracks) {
+      const same = existing.find(e => (videoId(e.video) && videoId(e.video) === videoId(t.video)) || (e.title && norm(e.title) === norm(t.title)));
+      if (same) {
+        if (same.video.trim() || !t.video) { already++; continue; }
+        const row = await openTrack(same.i);
+        const input = row && byPlaceholder('https://www.youtube.com', row);
+        if (input) { setValue(input, t.video); same.video = t.video; linked++; } else missing.push(`video link of "${same.title}"`);
+        continue;
+      }
+      const add = form().querySelector('[data-testid="add-track"]');
+      if (!add) { missing.push(`"${t.title}" and the next tracks (add button not found)`); break; }
+      add.click();
+      const row = await waitFor(() => form().querySelector(`[data-testid="track-row-${n}"]`), 3000);
+      if (!row) { missing.push(`"${t.title}" and the next tracks`); break; }
+      byPlaceholder('Track title', row) ? setValue(byPlaceholder('Track title', row), t.title) : missing.push(`title of "${t.title}"`);
+      byPlaceholder('https://www.youtube.com', row) ? setValue(byPlaceholder('https://www.youtube.com', row), t.video) : missing.push(`video of "${t.title}"`);
+      existing.push({ i: n, title: t.title, video: t.video });
+      n++; added++;
+    }
+    check.push(`tracks: ${added} added, ${linked} video link${linked === 1 ? '' : 's'} filled, ${already} already in the release`);
+    if (added) check.push('tracks: confirm duplicates if the site flags any');
+    return { missing, check };
+  }
+
   // ---------- From a YouTube playlist link: Playlist Extractor does the lookup in its own tab ----------
   // The app opens the playlist (its results show there), then leaves the album's data with the app, collected here.
   const APP = 'http://127.0.0.1:8765';
@@ -194,6 +237,9 @@
     const isLink = /^https?:\/\/(www\.|m\.|music\.)?(youtube\.com|youtu\.be)\//.test(text);
     if (!isLink && !readData(text)) return log('Paste a YouTube playlist link, or the data copied with "Copy for zig-zag".');
     if (!byPlaceholder('Release title')) return log('Open the "Add a release" form first.');
+    const editing = isEditing();
+    if (editing && !document.getElementById('zz-tracks')?.checked)
+      return log('This release is already in the catalogue: tick "Add the playlist\'s tracks" to fill its tracks. Its details are left as they are.');
     let data = readData(text);
     if (isLink) {
       const id = (crypto.randomUUID?.() || String(Math.random()).slice(2)).replace(/[^\w-]/g, '');
@@ -204,7 +250,7 @@
       if (!data) return log('Playlist Extractor sent back unexpected data.');
     }
     log('Filling…');
-    const { missing, check } = await fill(data, await getCover(data.cover));
+    const { missing, check } = editing ? await fillExistingTracks(data) : await fill(data, await getCover(data.cover));
     log([check.length && `To check:\n- ${check.join('\n- ')}`, missing.length && `To fill in by hand:\n- ${missing.join('\n- ')}`,
       'Nothing is submitted. Review before sending.'].filter(Boolean).join('\n\n'));
   }
@@ -219,6 +265,7 @@
       '<button id="zz-min" title="Fold / unfold" style="background:none;border:0;color:#000;cursor:pointer;font:bold 18px sans-serif;line-height:1">–</button></div>' +
       '<div id="zz-body" style="padding:10px"><textarea id="zz-data" placeholder="Paste the YouTube playlist link here" rows="3" ' +
       'style="width:100%;box-sizing:border-box;background:#fff;color:#000;border:0;padding:6px;font:13px sans-serif"></textarea>' +
+      '<label id="zz-edit" style="display:none;margin-top:6px;cursor:pointer"><input type="checkbox" id="zz-tracks"> Add the playlist\'s tracks to this existing release</label>' +
       '<button id="zz-go" style="width:100%;margin-top:6px;padding:8px;background:#ff8c00;color:#000;border:0;font:bold 14px sans-serif;cursor:pointer">Fill the form</button>' +
       '<div id="zz-log" style="white-space:pre-wrap;max-height:160px;overflow:auto;margin-top:8px"></div></div>';
     document.body.append(box);
@@ -235,8 +282,10 @@
     const sync = () => {
       const f = document.querySelector('[data-testid="contribute-track-form"]');
       box.style.display = f ? '' : 'none';
+      box.querySelector('#zz-edit').style.display = f && isEditing() ? 'block' : 'none';
       if (f && f !== shownFor && !go.disabled) {
         if (shownFor) { box.querySelector('#zz-data').value = ''; log(''); setMin(false); }
+        box.querySelector('#zz-tracks').checked = false;  // off for each new form: ticked on purpose only
         shownFor = f;
       }
     };

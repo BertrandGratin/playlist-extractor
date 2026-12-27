@@ -13,7 +13,7 @@
   <div><input placeholder="Search existing artists"></div>
   <div><input placeholder="Search existing labels"></div>
   <div data-testid="contribute-support-section"><input placeholder="https://…"></div>
-  <div data-testid="contribute-tracklist-section"><div id="row"></div><button type="button" data-testid="add-track"><span aria-hidden="true">+</span>Add another track</button></div>
+  <div data-testid="contribute-tracklist-section"><div id="tabs" data-testid="tracklist-tabs"></div><div id="row"></div><button type="button" data-testid="add-track"><span aria-hidden="true">+</span>Add another track</button></div>
 </div>
 <script>
 const state = window.state = { country: [], format: [], genre: [], tracks: [{ name: '', video: '' }], open: 0, crop: false };
@@ -47,7 +47,19 @@ shell('country', 'Search countries', ['France', 'Germany', 'United Kingdom'], fa
 shell('format', 'Search formats', ['All Media, CD, Vinyl', 'All Media, Vinyl', 'CD', 'CD, All Media, Vinyl', 'CD, Digital, Vinyl', 'CD, Vinyl',
   'CD, Vinyl, Cassette', 'CD, Vinyl, Digital', 'Cassette, Vinyl', 'Digital, Vinyl', 'Vinyl', 'Vinyl, CD'], false, 300);
 shell('genre', 'Search genres', ['Deep House', 'House'], true, 0);
+// ?edit: "Modify release" on a release already in the catalogue, with two tracks (the second without a video link).
+if (location.search.includes('edit')) {
+  state.tracks = [{ name: 'Un', video: 'https://youtu.be/0' }, { name: 'Deux', video: '' }];
+  document.querySelector('[data-testid="contribute-track-form"]').insertAdjacentHTML('afterbegin',
+    '<p data-testid="modify-release-note">Editing a release already in the catalogue. Nothing changes until a moderator approves it.</p>');
+}
+function renderTabs() {  // one tab per track; the open one is the only track-row rendered
+  document.getElementById('tabs').innerHTML = state.tracks.map((t, i) =>
+    `<button type="button" data-testid="track-tab-grip-${i}">⠿</button><button type="button" data-testid="track-tab-${i}"><span>${i + 1}</span><span>${t.name || 'Track ' + (i + 1)}</span></button>`).join('');
+  state.tracks.forEach((t, i) => { document.querySelector(`[data-testid="track-tab-${i}"]`).onclick = () => { state.open = i; renderRow(); }; });
+}
 function renderRow() {
+  renderTabs();
   const n = state.open, t = state.tracks[n], row = document.getElementById('row');
   row.innerHTML = `<div data-testid="track-row-${n}"><span>Track ${n + 1}</span><input placeholder="Track title"><input placeholder="https://www.youtube.com/watch?v=…"></div>`;
   const [name, video] = row.querySelectorAll('input');
