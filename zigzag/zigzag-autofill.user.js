@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         zig-zag.fm : remplissage depuis Playlist Extractor
-// @version      1.1.0
+// @version      1.2.0
 // @description  Fills the "Add a release" form from a YouTube playlist link, looked up by Playlist Extractor (started if needed on Windows). Never submits.
 // @match        https://zig-zag.fm/*
 // @match        https://www.zig-zag.fm/*
@@ -148,6 +148,8 @@
   // Only the tracks, and only when the box is ticked: adds the playlist's tracks the release doesn't have yet and
   // fills empty video links. Release details and existing tracks are never changed.
   const isEditing = () => !!document.querySelector('[data-testid="modify-release-note"]');
+  // Titles compared without their "(feat. …)" part, which the release may write differently.
+  const baseTitle = t => norm(String(t || '').replace(/\s*[(\[]\s*(?:feat\.?|ft\.?|featuring|with)\s+[^)\]]*[)\]]|\s+(?:feat\.?|ft\.?|featuring)\s+.*$/i, ''));
   const videoId = u => (String(u || '').match(/(?:[?&]v=|youtu\.be\/|shorts\/|embed\/)([\w-]{11})/) || [])[1] || '';
 
   async function openTrack(i) {
@@ -164,7 +166,7 @@
     }
     let added = 0, linked = 0, already = 0, n = existing.length;
     for (const t of data.tracks) {
-      const same = existing.find(e => (videoId(e.video) && videoId(e.video) === videoId(t.video)) || (e.title && norm(e.title) === norm(t.title)));
+      const same = existing.find(e => (videoId(e.video) && videoId(e.video) === videoId(t.video)) || (e.title && baseTitle(e.title) === baseTitle(t.title)));
       if (same) {
         if (same.video.trim() || !t.video) { already++; continue; }
         const row = await openTrack(same.i);
