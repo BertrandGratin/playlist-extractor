@@ -10,6 +10,9 @@ const fs = require('fs');
   const b = await chromium.launch();
   const app = await b.newPage();
   const videos = ['Un', 'Deux', 'Trois'].map((n, i) => ({ name: n, title: 'A - ' + n, url: 'https://youtu.be/' + i, channel: 'A', tags: [], duration: 60 }));
+  videos[1].name = 'Deux (ft. B)';  // the YouTube title's own feat. part gets replaced by the track's artists
+  const expected = [['Un', 'https://youtu.be/0'], ['Deux (feat. Bé & C)', 'https://youtu.be/1'], ['Trois', 'https://youtu.be/2']];
+  const artist = name => ({ name, picture: '', images: [], genres: [], descriptions: [], links: {}, audiodb_genres: [] });
   const zzPosts = [];
   const routes = route => {
     const url = new URL(route.request().url());
@@ -20,7 +23,7 @@ const fs = require('fs');
       if (t === 'A - Trois') return route.fulfill({ json: { found: false } });  // unrecognised track must be kept
       return route.fulfill({ json: { found: true, track: t, album: 'Disque', album_id: 1, album_artist: 'A', cover: 'https://e-cdn.dzcdn.net/c.jpg',
         release_date: '2015-01-01', first_year: '1999', release_country: 'FR', album_formats: [{ name: 'Vinyl', editions: [], sources: ['Discogs'], count: 1 }],
-        album_genres: [{ name: 'House', sources: ['Deezer'] }], genres: [], ai_facts: { year: '', country: 'France', label: '', sure: true, sources: [{ title: 'discogs.com', url: 'https://example.com/x' }] }, artists: [{ name: 'A', picture: '', images: [], genres: [], descriptions: [], links: {}, audiodb_genres: [] }] } });
+        album_genres: [{ name: 'House', sources: ['Deezer'] }], genres: [], ai_facts: { year: '', country: 'France', label: '', sure: true, sources: [{ title: 'discogs.com', url: 'https://example.com/x' }] }, artists: t === 'A - Deux' ? [artist('A'), artist('Bé'), artist('C')] : [artist('A')] } });
     }
     if (url.pathname.startsWith('/api/zz/')) { zzPosts.push([url.pathname, route.request().postDataJSON()]); return route.fulfill({ json: { ok: true } }); }
     return route.fulfill({ json: {} });
@@ -59,7 +62,7 @@ const fs = require('fs');
   assert.deepStrictEqual([r.title, r.year, r.artist], ['Disque', '1999', 'A']);
   assert.deepStrictEqual([r.state.country, r.state.format, r.state.genre], [['France'], ['Vinyl'], ['House']]);
   assert.strictEqual(r.state.cover, 'cover.png');
-  assert.deepStrictEqual(r.state.tracks.map(t => [t.name, t.video]), videos.map(v => [v.name, v.url]));
+  assert.deepStrictEqual(r.state.tracks.map(t => [t.name, t.video]), expected);
   assert.match(r.log, /confirm the framing/);
   assert.match(r.log, /label \(unknown\)/);
   assert.doesNotMatch(r.log, /^- (title|year|country|format|genres \(|cover$)/m);
@@ -110,7 +113,7 @@ const fs = require('fs');
   assert.deepStrictEqual([r2.title, r2.year, r2.label, r2.support], ['Disque', '1999', 'Lbl', 'https://a.bandcamp.com/album/disque']);
   assert.deepStrictEqual([r2.state.country, r2.state.format, r2.state.genre, r2.state.cover], [['France'], ['Vinyl'], ['House'], 'cover.jpeg']);
   assert.match(r2.log, /cover: confirm/);
-  assert.deepStrictEqual(r2.state.tracks.map(t => [t.name, t.video]), videos.map(v => [v.name, v.url]));
+  assert.deepStrictEqual(r2.state.tracks.map(t => [t.name, t.video]), expected);
   // 3) "Modify release" on a release already in the catalogue: nothing unless the box is ticked, then tracks only.
   await form.goto('file://' + path.join(__dirname, 'mock-form.html') + '?edit');
   await form.evaluate(() => { window.GM_xmlhttpRequest = o => o.onerror(); window.GM_openInTab = () => {}; });
@@ -126,7 +129,7 @@ const fs = require('fs');
   await form.waitForFunction(() => /tracks: \d+ added/.test(document.getElementById('zz-log').textContent));
   const r3 = await form.evaluate(() => ({ state: window.state, title: document.querySelector('[placeholder="Release title"]').value, log: document.getElementById('zz-log').textContent }));
   console.log(JSON.stringify(r3.state.tracks), r3.log);
-  assert.deepStrictEqual(r3.state.tracks.map(t => [t.name, t.video]), [['Un', 'https://youtu.be/0'], ['Deux', 'https://youtu.be/1'], ['Trois', 'https://youtu.be/2']]);
+  assert.deepStrictEqual(r3.state.tracks.map(t => [t.name, t.video]), [['Un', 'https://youtu.be/0'], ['Deux', 'https://youtu.be/1'], ['Trois', 'https://youtu.be/2']]);  // existing "Deux" kept, matched without its feat.
   assert.strictEqual(r3.title, '');  // release details untouched
   assert.deepStrictEqual([r3.state.country, r3.state.genre, r3.state.cover], [[], [], undefined]);
   assert.match(r3.log, /1 added, 1 video link filled, 1 already/);

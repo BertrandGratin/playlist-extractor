@@ -876,6 +876,21 @@ function addAlbum(e, trackIdx) {
 }
 
 /* ---------- zig-zag.fm export (pasted into zigzag/zigzag-autofill.user.js) ---------- */
+/* Track title for zig-zag: the track's other artists (from Deezer) as "Title (feat. A & B)", the album's artist left out */
+const FEAT_PART = /\s*[(\[]\s*(?:feat\.?|ft\.?|featuring|with)\s+[^)\]]*[)\]]|\s+(?:feat\.?|ft\.?|featuring)\s+.*$/i;
+const foldName = s => (s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+const joinNames = n => n.length < 2 ? n.join("") : `${n.slice(0, -1).join(", ")} & ${n[n.length - 1]}`;
+function titleWithFeats(v, mainArtist) {
+  const title = v.name || v.title;
+  const main = new Set(String(mainArtist || "").split(/\s*(?:,|&|\+|\bx\b|\bfeat\.?|\bft\.?|\band\b|\bet\b)\s*/i).map(foldName).filter(Boolean));
+  main.add(foldName(mainArtist));  // "Simon & Garfunkel" is one artist too
+  const seen = new Set(), feats = [];
+  for (const a of v.meta?.found ? v.meta.artists || [] : []) {
+    const k = foldName(a.name);
+    if (k && !main.has(k) && !seen.has(k)) { seen.add(k); feats.push(a.name); }
+  }
+  return feats.length ? `${title.replace(FEAT_PART, "").trim()} (feat. ${joinNames(feats)})` : title;
+}
 function zigzagData(key) {
   const alb = albums.get(key), idx = new Set(alb.tracks);
   if (mainAlbum() === alb) data.videos.forEach((v, i) => { if (v.meta && !v.meta.found) idx.add(i); });  // unrecognised tracks of an album playlist
@@ -892,7 +907,7 @@ function zigzagData(key) {
     support: alb.bandcamp || "",
     cover: alb.cover ? location.origin + dl(alb.cover, `${alb.artist} - ${alb.title}`) : "",
     genres: [...new Set([...alb.genres, ...videos.flatMap(v => v.meta?.genres || [])].map(g => g.name))],
-    tracks: videos.map(v => ({ title: v.name || v.title, video: v.url })),
+    tracks: videos.map(v => ({ title: titleWithFeats(v, alb.artist), video: v.url })),
   };
 }
 
