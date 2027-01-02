@@ -36,6 +36,18 @@ const fs = require('fs');
   await app.waitForFunction(() => document.getElementById('barLabel').textContent === 'All info loaded.');
   assert.match(await app.textContent('.alb-sub'), /First release: 1999, France/);
   assert.strictEqual(await app.locator('.alb-sub .conf.ai').count(), 1);  // AI mark with its pages
+  // Setup guide: not detected, then detected once the userscript runs on the app page.
+  await app.click('#zzSetupBtn');
+  assert.match(await app.textContent('#zzStatus'), /Not detected yet/);
+  assert.match(await app.getAttribute('#zzTmLink', 'href'), /chromewebstore|tampermonkey/);
+  await app.click('#zzClose');
+  await app.evaluate(() => { window.GM_info = { script: { version: '9.9.9' } }; });
+  await app.addScriptTag({ path: path.join(__dirname, 'zigzag-autofill.user.js') });
+  assert.strictEqual(await app.locator('#zz-panel').count(), 0);  // no panel on the app's own page
+  await app.click('#zzSetupBtn');
+  assert.match(await app.textContent('#zzStatus'), /Ready: the zig-zag.fm script 9\.9\.9/);
+  await app.click('#zzClose');
+  await app.evaluate(() => { delete window.GM_info; });
   await app.click('[data-zz]');
   const copied = await app.evaluate(() => window.copied);
   const data = JSON.parse(copied);

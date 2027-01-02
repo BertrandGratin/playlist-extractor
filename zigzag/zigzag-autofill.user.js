@@ -1,15 +1,21 @@
 // ==UserScript==
 // @name         zig-zag.fm : remplissage depuis Playlist Extractor
-// @version      1.2.0
+// @version      1.3.0
 // @description  Fills the "Add a release" form from a YouTube playlist link, looked up by Playlist Extractor (started if needed on Windows). Never submits.
 // @match        https://zig-zag.fm/*
 // @match        https://www.zig-zag.fm/*
+// @match        http://127.0.0.1/*
 // @grant        GM_xmlhttpRequest
 // @grant        GM_openInTab
 // @connect      127.0.0.1
 // ==/UserScript==
 (function () {
   'use strict';
+  // On Playlist Extractor's own page, only say that the script is installed (its setup guide shows it).
+  if (location.hostname === '127.0.0.1') {
+    document.documentElement.dataset.zzScript = typeof GM_info === 'object' ? GM_info.script.version : 'yes';
+    return;
+  }
 
   const COUNTRIES = { US: 'United States', UK: 'United Kingdom' };
   // Playlist Extractor formats the site lists under another name (case doesn't matter).
