@@ -231,6 +231,19 @@
   .lbl { display: none; }
   .wait { color: var(--dim); }
 
+  /* zig-zag.fm setup guide */
+  .zz-setup-btn { background: none; border: 0; padding: 0; color: var(--orange); cursor: pointer; font: inherit; text-decoration: underline; }
+  #zzSetup { background: var(--panel); color: #eee; border: 2px solid var(--orange); padding: 0; max-width: 560px; width: calc(100% - 32px); }
+  #zzSetup::backdrop { background: rgba(0,0,0,.7); }
+  #zzSetup h2 { margin: 0; padding: 10px 16px; background: var(--orange); color: #000; font-size: 16px; display: flex; justify-content: space-between; }
+  #zzSetup h2 button { background: none; border: 0; font: bold 18px sans-serif; cursor: pointer; }
+  #zzSetup ol { margin: 0; padding: 14px 16px 6px 36px; }
+  #zzSetup li { margin-bottom: 14px; line-height: 1.5; }
+  #zzSetup li.done { opacity: .55; }
+  #zzSetup .zz-act { display: inline-block; margin-top: 6px; padding: 6px 12px; background: var(--orange); color: #000; font-weight: bold; text-decoration: none; }
+  #zzSetup code { background: var(--panel-3); padding: 1px 4px; }
+  #zzSetup .zz-status { padding: 10px 16px; border-top: 1px solid var(--border-2); }
+  #zzSetup .zz-ok { color: var(--green); font-weight: bold; }
   .foot { text-align: center; color: var(--dim); font-size: 12px; padding: 0 0 18px; font-family: var(--serif); }
   .spinner { width: 14px; height: 14px; border: 2px solid rgba(255,255,255,.3); border-top-color: #fff; border-radius: 50%;
              animation: spin .7s linear infinite; display: inline-block; vertical-align: -2px; }
@@ -419,6 +432,18 @@
     </div>
   </section>
   <footer class="foot" id="foot"></footer>
+  <dialog id="zzSetup">
+    <h2><span>Fill zig-zag.fm from a playlist: setup</span><button type="button" id="zzClose" aria-label="Close">×</button></h2>
+    <ol>
+      <li id="zzStep1">Install <b>Tampermonkey</b>, the browser extension that runs the filling script.<br>
+        <a class="zz-act" id="zzTmLink" target="_blank" rel="noopener">Install Tampermonkey</a></li>
+      <li id="zzStep2"></li>
+      <li id="zzStep3">Install the <b>zig-zag.fm script</b>: Tampermonkey opens a page, click <b>Install</b>.<br>
+        <a class="zz-act" target="_blank" rel="noopener" href="https://raw.githubusercontent.com/BertrandGratin/playlist-extractor/main/zigzag/zigzag-autofill.user.js">Install the script</a></li>
+      <li>On zig-zag.fm, open <b>Add a release</b>, paste a YouTube playlist link in the orange panel and click <b>Fill the form</b>. <span id="zzStep4"></span></li>
+    </ol>
+    <div class="zz-status" id="zzStatus"></div>
+  </dialog>
 </div>
 <div class="pv" id="pv"><div id="ytp"></div>
   <div class="pv-msg" id="pvMsg"><span>This video can't be played inside the app.</span><a id="pvOpen" href="#" target="_blank" rel="noopener">Open on YouTube ↗</a></div></div>
@@ -994,7 +1019,7 @@ $("csv").onclick = () => {
 };
 
 fetch("/api/version").then(r => r.json()).then(v => {
-  $("foot").innerHTML = `Playlist Extractor ${esc(v.version)} · <a href="https://github.com/BertrandGratin/playlist-extractor/releases" target="_blank" rel="noopener">GitHub</a> · BPM &amp; key data: <a href="https://getsongbpm.com" target="_blank" rel="noopener">GetSongBPM</a>`;
+  $("foot").innerHTML = `Playlist Extractor ${esc(v.version)} · <a href="https://github.com/BertrandGratin/playlist-extractor/releases" target="_blank" rel="noopener">GitHub</a> · <button class="zz-setup-btn" id="zzSetupBtn">Set up zig-zag.fm filling</button> · BPM &amp; key data: <a href="https://getsongbpm.com" target="_blank" rel="noopener">GetSongBPM</a>`;
 }).catch(() => {});
 
 $("form").onsubmit = async e => {
@@ -1203,6 +1228,27 @@ function sendToZigzag() {
     $("form").requestSubmit();
   }
 }
+
+/* ---------- zig-zag.fm setup guide: Tampermonkey, the browser permission it needs, then the script ----------
+   The userscript also runs on this page, only to say it is installed (html data-zz-script="<version>"). */
+function zzSetupFill() {
+  const ua = navigator.userAgent, edge = /Edg\//.test(ua), firefox = /Firefox\//.test(ua), chrome = !edge && /Chrome\//.test(ua);
+  $("zzTmLink").href = edge ? "https://microsoftedge.microsoft.com/addons/detail/tampermonkey/iikmkjmpaadaobahmlepeloendndfphd"
+    : firefox ? "https://addons.mozilla.org/firefox/addon/tampermonkey/"
+    : chrome ? "https://chromewebstore.google.com/detail/tampermonkey/dhdgffkkebhmkfjojejmpbldmpobfkfo"
+    : "https://www.tampermonkey.net/";
+  $("zzStep2").innerHTML = edge
+    ? `Let it run scripts: open <code>edge://extensions</code> in the address bar and turn on <b>Developer mode</b> (bottom left or top right).`
+    : chrome ? `Let it run scripts: right-click the Tampermonkey icon (puzzle piece menu) &gt; <b>Manage extension</b>, then turn on <b>Allow User Scripts</b>. On older Chrome versions, turn on <b>Developer mode</b> in <code>chrome://extensions</code> instead.`
+    : `Nothing to allow in this browser: go to the next step.`;
+  $("zzStep4").textContent = /Win/.test(navigator.platform) ? "This app opens by itself if it isn't running (the browser asks first)." : "Keep this app running while you do.";
+  const v = document.documentElement.dataset.zzScript;
+  ["zzStep1", "zzStep2", "zzStep3"].forEach(id => $(id).classList.toggle("done", !!v));
+  $("zzStatus").innerHTML = v ? `<span class="zz-ok">✓ Ready: the zig-zag.fm script ${esc(v)} is installed and running.</span>`
+    : "Not detected yet in this browser. Once steps 1 to 3 are done, reload this page to check.";
+}
+$("foot").addEventListener("click", e => { if (e.target.id === "zzSetupBtn") { zzSetupFill(); $("zzSetup").showModal(); } });
+$("zzClose").onclick = () => $("zzSetup").close();
 </script>
 </body>
 </html>
